@@ -47,7 +47,7 @@ if (isMainThread) {
       let t = performance.now();
       const { spots: places, clumps } = alike(image, camera, { ...first, up }, [corners], corners);
       row.ms = performance.now() - t; t = performance.now();
-      const got = places.map(p => trace(image, camera, p.box, { up, mine: p.mine, others: p.others })).filter(Boolean).map(f => tightBox(f.rings[0].map(p => camera.toSurface(...p, up))).concat(f.rings[0].map(p => camera.toSurface(...p, up)).reduce((a, p, _, l) => [a[0] + p[0] / l.length, a[1] + p[1] / l.length], [0, 0])));
+      const got = places.map(p => trace(image, camera, p.box, { up, mine: p.mine, others: p.others })).filter(Boolean).map(f => tightBox(f.rings[0].map(p => camera.toSurface(...p, up))).slice(0, 2).concat(f.rings[0].map(p => camera.toSurface(...p, up)).reduce((a, p, _, l) => [a[0] + p[0] / l.length, a[1] + p[1] / l.length], [0, 0])));
       row.each = (performance.now() - t) / (places.length || 1);
       // Only things wholly in the photo can be found.
       const seen = things.slice(1).filter(q => q.rings[0].every(p => { const v = camera.toPhoto(...p, up); return v[0] > 6 && v[1] > 6 && v[0] < size.width - 7 && v[1] < size.height - 7; })), used = new Set();

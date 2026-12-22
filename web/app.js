@@ -592,7 +592,7 @@ let message = '', messageBad = false;
 function say_(text, bad = false) { message = text; messageBad = bad; $('hint').textContent = text; }
 function setTool(name) { tool = name; if (name !== 'move') checked = true; points = []; mark = null; aim = null; message = ''; if (name !== 'move') chosen = 0; refresh(); }
 
-const inUnit = v => v ? String(+(v / UNITS[unit].mm).toPrecision(5)) : '';
+const inUnit = v => v ? String(+(v / UNITS[unit].mm).toPrecision(v / UNITS[unit].mm < 1 ? 3 : 5)) : '';
 function controls() {
   for (const b of $('tools').children) { b.setAttribute('aria-pressed', b.dataset.tool === tool); b.disabled = !state?.corners; }
   $('undo').disabled = !past.length && !points.length; $('redo').disabled = !future.length;
@@ -748,7 +748,7 @@ async function flatCopy(drag) {
 $('tools').append(...Object.entries(TOOLS).map(([name, [label, icon]]) => { const b = el('button', { innerHTML: `<svg viewBox="0 0 26 22" aria-hidden="true">${icon}</svg>`, onclick: () => setTool(name) }); b.append(label); b.dataset.tool = name; return b; }));
 $('ref').append(...Object.entries(REFERENCES).map(([value, r]) => el('option', { value, textContent: r.name })), el('option', { value: 'other', textContent: 'Another rectangle' }));
 $('unit').append(...Object.entries(UNITS).map(([value, u]) => el('option', { value, textContent: u.name }))); $('unit').value = unit;
-$('unit').onchange = () => { unit = $('unit').value; try { localStorage.setItem('unit', unit); } catch { /* not remembered, that is all */ } refresh(); };
+$('unit').onchange = () => { const told = $('hint').textContent === sampleSaid; unit = $('unit').value; try { localStorage.setItem('unit', unit); } catch { /* not remembered, that is all */ } refresh(); if (told) aboutSample(); };
 $('ref').onchange = () => { change(() => { state.ref = $('ref').value; turnToFit(); }); if (state.ref === 'other' && !state.refw) $('refw').focus(); };
 for (const id of ['refw', 'refh']) $(id).onchange = () => { const v = parseFloat($(id).value) * UNITS[unit].mm; if (v >= 1 && v <= 1e5) change(() => { state[id] = v; turnToFit(); }); else controls(); };
 $('next').onclick = $('wrong').onclick = () => { checked = false; change(() => { const n = (state.guess ?? -1) + 1; n < guesses.length ? useGuess(n) : own(); }); };
@@ -772,9 +772,9 @@ for (let i = 0; i < 260; i++) tape += `<path d="M${i * 10 + 4.5} 34V${i % 10 ? i
 $('tape').innerHTML = tape;
 
 refresh();
-fetch(SAMPLE.photo).then(r => r.blob()).then(b => open(b, SAMPLE.state)).then(() => {
-  if (state && !past.length) {
-    const s = v => +(v / UNITS[unit].mm).toPrecision(3);
-    say_(`This photo is a drawing, so its true sizes are known: the parcel is ${s(82)} × ${s(56)} × ${s(42)} ${UNITS[unit].name} and the washer ${s(48)} ${UNITS[unit].name} across. Try a tool, or use a photo of your own.`);
-  }
-});
+let sampleSaid = null;
+function aboutSample() {
+  const s = v => (v / UNITS[unit].mm).toPrecision(v / UNITS[unit].mm < 10 ? 3 : 4).replace(/\.0+$/, '');
+  say_(sampleSaid = `This photo is a drawing, so its true sizes are known: the parcel is ${s(82)} × ${s(56)} × ${s(42)} ${UNITS[unit].name} and the washer ${s(48)} ${UNITS[unit].name} across. Try a tool, or use a photo of your own.`);
+}
+fetch(SAMPLE.photo).then(r => r.blob()).then(b => open(b, SAMPLE.state)).then(() => { if (state && !past.length) aboutSample(); });

@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test test/*.test.mjs",
-    "bench": "node bench/find.mjs && node bench/measure.mjs && node bench/trace.mjs"
+    "bench": "node bench/find.mjs 300 && node bench/measure.mjs 200 && node bench/trace.mjs 45 && node bench/trace.mjs 90 thick && node bench/alike.mjs 48"
   },
   "author": "Raghav Kandpal",
   "license": "MIT",
