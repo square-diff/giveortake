@@ -1,0 +1,75 @@
+:root { color-scheme: light dark; --bg: #fff; --ink: #181712; --soft: #5c594c; --line: #d9d5c4; --field: #fff; --tape: #ffcf1a; --on: #181712; --red: #c8201a; --tint: #fff6d2; --stage: #26251f; --din: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --bg: #191813; --ink: #f3f0e2; --soft: #b3ae9b; --line: #3d3a2e; --field: #232219; --red: #ff8377; --tint: #322d17; --stage: #0e0d0a; } }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; overflow-x: clip; }
+h1, h2, p, ol, ul { margin: 0; }
+h1 { font: 700 clamp(30px, 4vw, 42px)/1 var(--din); white-space: nowrap; }
+h2 { font: 700 20px/1.2 var(--din); }
+header { background: var(--tape); color: var(--on); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 16px 24px 12px; }
+.bar p { flex: 1 1 260px; line-height: 1.35; font-size: 18px; }
+#tape { display: block; width: 100%; height: 34px; }
+#tape text { font: 700 14px var(--din); fill: #181712; }
+
+button, .button, select, input { font: inherit; color: inherit; }
+button, .button, select { min-height: 44px; padding: 8px 14px; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--field); cursor: pointer; }
+button:hover, .button:hover { background: var(--tint); }
+button:disabled { opacity: .4; cursor: default; }
+.button { display: inline-flex; align-items: center; position: relative; }
+.button.main { background: var(--on); color: #fff; border-color: var(--on); font-weight: 600; padding-inline: 20px; }
+.button.main:hover { background: #3a382d; }
+.button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 0; }
+input[type=number], input[type=text] { width: 100%; min-height: 44px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--field); }
+:focus-visible, .button:focus-within { outline: 3px solid var(--red); outline-offset: 2px; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.check input { width: 20px; height: 20px; accent-color: var(--red); }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
+#work { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: max(480px, calc(100vh - 150px)); background: var(--stage); position: sticky; top: 0; }
+#tools { display: flex; gap: 4px; overflow-x: auto; padding: 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+#tools button { flex: none; display: grid; justify-items: center; gap: 2px; padding: 6px 12px; border-color: transparent; font-size: 14px; line-height: 1.2; }
+#tools button[aria-pressed=true] { background: var(--tape); color: var(--on); border-color: var(--on); }
+#tools svg { width: 26px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#stage { position: relative; overflow: hidden; }
+#photo { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#photo:focus-visible { outline-offset: -4px; }
+#loupe { position: absolute; width: 140px; height: 140px; border-radius: 50%; border: 3px solid var(--tape); pointer-events: none; background: #000; }
+#zoom { position: absolute; right: 10px; bottom: 10px; display: grid; gap: 4px; }
+#zoom button { width: 44px; padding: 0; }
+#drop { position: absolute; inset: 0; display: grid; place-items: center; background: var(--tape); color: var(--on); font: 700 28px var(--din); }
+#hintbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg); border-top: 1px solid var(--line); min-height: 62px; }
+#hint { flex: 1; line-height: 1.35; }
+
+aside { display: grid; align-content: start; border-left: 1px solid var(--line); }
+aside > section { padding: 18px 20px; display: grid; gap: 10px; border-bottom: 1px solid var(--line); }
+aside p { color: var(--soft); font-size: 15px; line-height: 1.4; }
+#fit.bad { color: var(--red); font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row select { flex: 1; }
+#custom label { flex: 1; display: grid; font-size: 14px; } #custom span { align-self: end; padding-bottom: 10px; }
+.head { display: flex; justify-content: space-between; align-items: center; }
+#items { list-style: none; padding: 0; display: grid; }
+#items li { border-top: 1px solid var(--line); padding: 8px 10px; margin-inline: -10px; display: grid; gap: 4px; }
+#items li.on { background: var(--tint); border-radius: 6px; border-color: transparent; }
+#items .top { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+#items .top button { flex: 1; text-align: left; border: 0; background: none; padding: 0; min-height: 44px; }
+#items .name { color: var(--soft); font-size: 15px; display: block; line-height: 1.2; }
+#items .size { font: 700 24px/1.15 var(--din); font-variant-numeric: tabular-nums; }
+#items .size small { font-size: 18px; font-weight: 400; }
+#items dl { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; margin: 0; font-variant-numeric: tabular-nums; } #items dt { color: var(--soft); } #items dd { margin: 0; }
+#items .more { display: grid; gap: 8px; padding-bottom: 6px; }
+#items .more label { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; font-size: 15px; }
+#items .more label.wide { grid-template-columns: auto 1fr; }
+
+#how { background: var(--tape); color: var(--on); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 28px 48px; padding: 32px 24px 40px; }
+#how > div { display: grid; gap: 8px; align-content: start; }
+#how ul { padding-left: 20px; display: grid; gap: 6px; }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #work { height: min(78vh, 720px); position: static; }
+  aside { border-left: 0; }
+  .bar { padding: 12px 16px 8px; } aside > section, #how { padding-inline: 16px; }
+}
+@media (max-width: 480px) { #hintbar { flex-wrap: wrap; } #hint { flex: 1 1 100%; } #tools button { padding-inline: 8px; } }

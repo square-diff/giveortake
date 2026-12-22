@@ -1,0 +1,16 @@
+{
+  "name": "giveortake",
+  "version": "1.0.0",
+  "description": "Measure anything in a photo. Put a bank card or a sheet of paper next to it, and get real sizes with an honest plus or minus.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "bench": "node bench/find.mjs && node bench/measure.mjs && node bench/trace.mjs"
+  },
+  "author": "Raghav Kandpal",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/square-diff/giveortake.git" }
+}

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src data:; base-uri 'none'; form-action 'none'">
+<title>Give or take</title>
+<meta name="description" content="Measure anything in a photo. Put a bank card or a sheet of paper next to it, and get real sizes with an honest plus or minus.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffcf1a'/%3E%3Cpath d='M4 32V20M10 32v-7M16 32V20M22 32v-7M28 32V20' stroke='%23181712' stroke-width='2.4'/%3E%3Cpath d='M16 4v9M11.500 8.500h9M11.500 16h9' stroke='%23c8201a' stroke-width='2.600'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Give or take</h1>
+    <p>Put a bank card or a sheet of paper beside something, take a photo, and measure it here.</p>
+    <label class="button main" id="pick">Use a photo<input type="file" id="file" accept="image/*"></label>
+  </div>
+  <svg id="tape" aria-hidden="true"></svg>
+</header>
+
+<main>
+  <section id="work" aria-label="Photo">
+    <div id="tools" role="toolbar" aria-label="Tools"></div>
+    <div id="stage">
+      <canvas id="photo" tabindex="0" role="application" aria-label="Photo. Pick a tool, move the aim with the arrow keys, and press Enter to place a point." aria-describedby="hint"></canvas>
+      <canvas id="loupe" width="280" height="280" aria-hidden="true" hidden></canvas>
+      <div id="zoom"><button id="closer" aria-label="Zoom in">+</button><button id="further" aria-label="Zoom out">&minus;</button><button id="whole" aria-label="Show the whole photo">Fit</button></div>
+      <div id="drop" hidden>Drop the photo here</div>
+    </div>
+    <div id="hintbar"><p id="hint" role="status"></p><button id="done" hidden>Close the shape</button><button id="undo" aria-label="Undo">Undo</button><button id="redo" aria-label="Redo">Redo</button></div>
+  </section>
+
+  <aside aria-label="Measurements">
+    <section id="reference">
+      <h2>What gives the scale</h2>
+      <div class="row">
+        <select id="ref" aria-label="Reference"></select>
+        <button id="next">Not that one</button>
+      </div>
+      <div class="row" id="custom" hidden>
+        <label>Width <input id="refw" type="number" min="1" step="any" inputmode="decimal"></label>
+        <label>Height <input id="refh" type="number" min="1" step="any" inputmode="decimal"></label>
+        <span>mm</span>
+      </div>
+      <p id="fit"></p>
+    </section>
+    <section>
+      <div class="head"><h2>Sizes</h2><select id="unit" aria-label="Units"></select></div>
+      <ol id="items"></ol>
+      <p id="empty">Nothing measured yet. Pick a tool above the photo.</p>
+    </section>
+    <section id="save">
+      <h2>Keep it</h2>
+      <div class="row">
+        <button id="picture">Save picture</button>
+        <button id="table">Save table</button>
+        <label class="check"><input type="checkbox" id="grid"> Show grid</label>
+      </div>
+      <p>Open a saved picture here again to carry on measuring. The photo is stored inside it.</p>
+    </section>
+  </aside>
+</main>
+
+<section id="how">
+  <div>
+    <h2>For a good reading</h2>
+    <ul>
+      <li>Lay the card or paper flat on the same surface as what you are measuring, or tape it to the same wall.</li>
+      <li>Keep all four of its corners in the photo. Closer to the thing is better, and bigger is better.</li>
+      <li>Shoot from fairly high up. For heights, lean over to about 45 degrees so that you can see the side.</li>
+      <li>Use the normal lens. Very wide ones bend straight lines.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>What the ± means</h2>
+    <p>The real size should be inside it about 95 times in 100. It counts how sharply the reference was seen, where you put the ends, what the lens may be doing, and how much cards and paper vary. It cannot know that a sheet is curled or that something is not on the surface, so give a raised thing its height.</p>
+  </div>
+  <div>
+    <h2>Where the photo goes</h2>
+    <p>Nowhere. The page works on your own device and is not allowed to contact anything. Save it and it works offline.</p>
+  </div>
+</section>
+<script>/*SCRIPT*/</script>
+</body>
+</html>
