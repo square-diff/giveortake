@@ -41,7 +41,12 @@ export async function openPage(url, { width = 1400, height = 900, phone = false,
     async key(key, more = {}) { const code = { Enter: 13, Escape: 27, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Tab: 9 }[key] || key.toUpperCase().charCodeAt(0); await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key.length > 1 ? key : `Key${key.toUpperCase()}`, windowsVirtualKeyCode: code, ...more }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code, ...more }); },
     async upload(selector, file) { const { root } = await send('DOM.getDocument'), { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector }); await send('DOM.setFileInputFiles', { nodeId, files: [file] }); },
     async shot(full = false) { return Buffer.from((await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full })).data, 'base64'); },
-    close() { socket.close(); return new Promise(done => { child.on('exit', () => { rmSync(home, { recursive: true, force: true, maxRetries: 5 }); done(); }); child.kill(); }); },
+    async close() {
+      const gone = new Promise(done => child.on('exit', done));
+      send('Browser.close').catch(() => child.kill()); await gone; socket.close();
+      // Chrome's helpers can go on writing for a moment after it has left.
+      for (let i = 0; i < 25; i++) try { return rmSync(home, { recursive: true, force: true }); } catch { await new Promise(r => setTimeout(r, 200)); }
+    },
   };
   await page.until("document.readyState === 'complete' && location.href !== 'about:blank'");
   return page;
