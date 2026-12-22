@@ -3,14 +3,14 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 
 // ---------- what the page knows ----------
 let photo = null;       // { canvas, image: { width, height, data } }
-let state = null;       // { ref, refw, refh, corners, focal35, items, next } - everything Undo covers
+let state = null;       // { ref, refw, refh, corners, focal35, items } - everything Undo covers
 let camera = null;      // from calibrateWith, or null
 let guesses = [];       // other rectangles that might be the reference
 let past = [], future = [], unsaved = false, checked = true;
 let tool = 'move', chosen = 0, points = [], mark = null, busy = 0;
 let unit = 'cm';
 try { unit = localStorage.getItem('unit') || (/-(US|LR|MM)$/.test(navigator.language) ? 'in' : 'cm'); } catch { /* storage is off: use the default */ }
-if (!UNITS[unit]) unit = 'cm';
+if (!Object.hasOwn(UNITS, unit)) unit = 'cm';
 
 const TOOLS = {
   move: ['Move', '<path d="M6 3l14 8-6 2-3 6z"/>', 'Drag any point to adjust it. Drag the photo to move it; scroll or pinch to zoom.'],
@@ -40,10 +40,12 @@ const item = id => state?.items.find(i => i.id === id);
 const worker = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })));
 const waiting = new Map();
 let calls = 0;
+worker.onerror = e => { for (const w of waiting.values()) w.fail(new Error(e.message || 'the page ran out of room')); waiting.clear(); };
 worker.onmessage = ({ data: { id, result, error } }) => { const w = waiting.get(id); waiting.delete(id); error ? w.fail(new Error(error)) : w.done(result); };
 const ask = (job, ...args) => new Promise((done, fail) => { waiting.set(++calls, { done, fail }); worker.postMessage({ id: calls, job, args }); });
 
 // ---------- undo ----------
+let ids = 0; // never used twice, even after Undo, so that a slow trace cannot land on the wrong thing
 const freeze = () => ({ ...state, corners: state.corners, items: state.items.map(i => ({ ...i })) });
 function change(edit) {
   past.push(freeze()); if (past.length > 200) past.shift();
@@ -51,43 +53,52 @@ function change(edit) {
   edit(); refresh();
 }
 function travel(from, to) {
+  if (from === past && points.length) { points.pop(); message = ''; controls(); return draw(); } // take back a point first
   if (!from.length) return;
-  to.push(freeze()); state = from.pop(); points = []; mark = null;
+  letGo(); to.push(freeze()); state = from.pop(); points = []; mark = null; unsaved = true;
   if (!item(chosen)) chosen = 0;
   refresh();
 }
 
 // ---------- opening a photo ----------
 const LONGEST = 4000;
-let opening = 0;
+let asks = 0, latest = 0; // the last photo asked for, and the last of them that could be read
+/** The picture in a file, the right way up. */
+async function decode(blob) {
+  try { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); } catch { /* older browsers do not know that option */ }
+  const img = new Image(), url = URL.createObjectURL(blob);
+  try { img.src = url; await img.decode(); return img; } finally { URL.revokeObjectURL(url); }
+}
 async function open(blob, ready = null) {
-  const turn = ++opening;
+  const turn = ++asks;
   say_('Opening the photo…');
   try {
     let bytes = new Uint8Array(await blob.arrayBuffer());
     const packed = unpack(bytes), kept = tidyState(ready || packed?.state);
     if (kept && packed) { bytes = packed.photo; blob = new Blob([bytes], { type: 'image/jpeg' }); }
     let bitmap;
-    try { bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' }); } catch { return say_('This browser cannot open that file as a photo. A JPEG or PNG will work. For an iPhone HEIC photo, use Safari or export it as JPEG.', true); }
-    if (turn !== opening) return;
+    try { bitmap = await decode(blob); } catch { return say_('This browser cannot open that file as a photo. A JPEG or PNG will work. For an iPhone HEIC photo, use Safari or export it as JPEG.', true); }
+    if (turn < latest) return;
     if (Math.min(bitmap.width, bitmap.height) < 100) return say_('That picture is too small to measure from.', true);
+    latest = turn;
     const k = Math.min(1, LONGEST / Math.max(bitmap.width, bitmap.height)), canvas = el('canvas', { width: Math.round(bitmap.width * k), height: Math.round(bitmap.height * k) });
     const c = canvas.getContext('2d', { willReadFrequently: true });
     c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height); c.imageSmoothingQuality = 'high';
-    c.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+    c.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close?.();
     const { width, height, data } = c.getImageData(0, 0, canvas.width, canvas.height);
     photo = { canvas, image: { width, height, data } };
     ask('photo', photo.image);
-    past = []; future = []; points = []; mark = null; chosen = 0; guesses = []; camera = null; unsaved = false; tool = 'move';
+    past = []; future = []; points = []; mark = null; chosen = 0; guesses = []; camera = null; held = null; unsaved = false; tool = 'move';
     whole();
     message = '';
     checked = !!kept;
     if (kept) { state = kept; refresh(); return; }
-    state = { ref: 'card', refw: 0, refh: 0, corners: null, focal35: focalLength(bytes), items: [], next: 1 };
+    state = { ref: 'card', refw: 0, refh: 0, corners: null, focal35: focalLength(bytes), items: [] };
     refresh();
     say_('Looking for a card or a sheet of paper…');
-    guesses = await ask('find', state.focal35);
-    if (turn !== opening) return;
+    const found = await ask('find', state.focal35);
+    if (turn !== latest) return;
+    guesses = found;
     if (guesses[0]?.score > 0.6) { useGuess(0); message = ''; } else own();
     refresh();
   } catch (e) { say_(`Something went wrong opening that: ${e.message}`, true); }
@@ -97,28 +108,31 @@ const useGuess = i => { const g = guesses[i]; state.ref = g.ref; state.corners =
 const own = () => { state.corners = middle(); state.guess = -1; state.unsure = true; };
 const middle = () => { const { width: w, height: h } = photo.image, s = 0.006 * w; return [[0.35, 0.38], [0.65, 0.38], [0.65, 0.62], [0.35, 0.62]].map(([x, y]) => [x * w, y * h, s]); };
 
+const plain = s => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80);
+/** The corners clockwise, whatever order they were dragged into, the first still first. */
+function inOrder(c) {
+  const x = c.reduce((s, p) => s + p[0], 0) / 4, y = c.reduce((s, p) => s + p[1], 0) / 4, round = [...c].sort((a, b) => Math.atan2(a[1] - y, a[0] - x) - Math.atan2(b[1] - y, b[0] - x)), n = round.indexOf(c[0]);
+  return [...round.slice(n), ...round.slice(0, n)];
+}
 /** A saved file could hold anything, so take only what makes sense. */
 function tidyState(s) {
-  const num = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi, pt = p => Array.isArray(p) && num(p[0], -1e5, 1e5) && num(p[1], -1e5, 1e5) && num(p[2], 0, 1e4);
+  const num = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi, pt = p => Array.isArray(p) && num(p[0], -1e5, 1e5) && num(p[1], -1e5, 1e5) && num(p[2], 0, 1e4) && num(p[3] ?? 0, -7, 7) && num(p[4] ?? 0, 0, 1e4);
   if (!s || s.app !== 'giveortake' || !Array.isArray(s.corners) || s.corners.length !== 4 || !s.corners.every(pt) || !Array.isArray(s.items)) return null;
   if (!Object.hasOwn(REFERENCES, s.ref) && s.ref !== 'other') return null;
-  if (UNITS[s.unit]) unit = s.unit;
-  let next = 1;
+  if (Object.hasOwn(UNITS, s.unit)) $('unit').value = unit = s.unit;
   const items = s.items.slice(0, 500).flatMap(i => {
     if (!i || typeof i !== 'object') return [];
-    const base = { id: next, kind: i.kind, name: String(i.name ?? '').slice(0, 80), up: num(i.up, 0, 1e6) ? i.up : 0, known: num(i.known, 0, 1e7) ? i.known : 0, room: num(i.room, 0, 1e5) ? i.room : 0 };
+    const base = { id: ++ids, kind: i.kind, name: plain(i.name ?? ''), up: num(i.up, 0, 1e6) ? i.up : 0, known: num(i.known, 0, 1e7) ? i.known : 0, room: num(i.room, 0, 1e5) ? i.room : 0 };
     if (i.kind === 'outline') {
       const spot = p => Array.isArray(p) && num(p[0], -1e5, 1e5) && num(p[1], -1e5, 1e5), spots = l => Array.isArray(l) ? l.slice(0, 200).filter(spot) : [];
       if (!Array.isArray(i.rings) || !i.rings.length || i.rings.length > 200 || !i.rings.every(r => Array.isArray(r) && r.length > 7 && r.length < 2000 && r.every(spot)) || spots(i.box).length !== 2 || !num(i.grain, 1e-6, 1e5)) return [];
-      next++;
       return [{ ...base, rings: i.rings, box: i.box, grain: i.grain, marks: spots(i.marks), others: spot(i.mine) ? spots(i.others) : [], mine: spot(i.mine) ? i.mine : null }];
     }
     const k = Object.hasOwn(KINDS, i.kind) && KINDS[i.kind];
     if (!k || !Array.isArray(i.points) || i.points.length < k.least || i.points.length > k.most || !i.points.every(pt)) return [];
-    next++;
     return [{ ...base, points: i.points }];
   });
-  return { ref: s.ref, refw: num(s.refw, 1, 1e5) ? s.refw : 0, refh: num(s.refh, 1, 1e5) ? s.refh : 0, corners: s.corners, focal35: num(s.focal35, 0, 2000) ? s.focal35 : 0, items, next };
+  return { ref: s.ref, corners: inOrder(s.corners), refw: num(s.refw, 1, 1e5) ? s.refw : 0, refh: num(s.refh, 1, 1e5) ? s.refh : 0, focal35: num(s.focal35, 0, 2000) ? s.focal35 : 0, items };
 }
 
 // ---------- working things out ----------
@@ -132,10 +146,11 @@ function refresh() {
   }
   list(); controls(); draw();
 }
-const trusted = () => camera && !state.unsure && camera.misfit < 3;
+const trusted = () => camera && !state.unsure && camera.misfit < 2;
 
 /** Which way round the reference lies: its long side may be along the first side or the second. */
 function turnToFit() {
+  state.corners = inOrder(state.corners);
   if (!refSize().w || !refSize().h) return;
   const { width, height } = photo.image, ref = { key: 'x', ...refSize() }, best = bestReference(state.corners, { width, height }, { focal35: state.focal35, refs: [ref] });
   if (best.turn) state.corners = state.corners.map((_, i) => state.corners[(i + 1) % 4]);
@@ -208,7 +223,7 @@ function overlay(c, T, k, live) {
     taken.push([x, y, w, h]);
     if (Math.hypot(x - ax, y - ay) > h) { c.strokeStyle = DARK; c.lineWidth = 1.5 * k; c.beginPath(); c.moveTo(ax, ay); c.lineTo(x, y); c.stroke(); }
     c.fillStyle = on ? RED : TAPE; c.strokeStyle = DARK; c.lineWidth = 1.5 * k;
-    c.beginPath(); c.roundRect(x - w / 2, y - h / 2, w, h, 4 * k); c.fill(); c.stroke();
+    c.beginPath(); c.roundRect ? c.roundRect(x - w / 2, y - h / 2, w, h, 4 * k) : c.rect(x - w / 2, y - h / 2, w, h); c.fill(); c.stroke();
     c.fillStyle = on ? '#fff' : DARK; c.fillText(text, x, y + 0.5 * k);
   };
   const knob = (p, on) => { const [x, y] = T(p); c.beginPath(); c.arc(x, y, 6 * k, 0, 7); c.fillStyle = on ? RED : '#fff'; c.fill(); c.lineWidth = 2 * k; c.strokeStyle = DARK; c.stroke(); };
@@ -302,9 +317,8 @@ function magnify(p, screen) {
 const inPhoto = p => p[0] >= 0 && p[1] >= 0 && p[0] <= photo.image.width - 1 && p[1] <= photo.image.height - 1;
 /** Pull a rough point onto the edge or corner under it, unless Alt is down. */
 function settlePoint(x, y, loose) {
-  const p = toPhotoPx(x, y);
-  const s = loose ? null : snap(photo.image, ...p, Math.min(14, 6 / at.z));
-  return s || [...p, Math.max(0.7, 1.5 / at.z)];
+  const p = toPhotoPx(x, y), hand = Math.max(0.7, 1.5 / at.z), s = loose ? null : snap(photo.image, ...p, Math.min(14, 6 / at.z));
+  return s?.length > 3 ? [...s, Math.max(s[2], hand)] : s || [...p, hand]; // an edge says nothing about where along it
 }
 const where = p => { const k = tool === 'move' ? item(chosen) : null; return camera?.view.toSurface(p[0], p[1], k?.up || 0); };
 
@@ -317,10 +331,11 @@ function boxOn([p, q], up = 0) {
 }
 
 function finishShape() {
+  if (tool === 'area' && crossed(points)) { controls(); return say_('The side that closes it would cross another. Go on round the edge, or press Undo to take back a point.', true); }
   const kind = tool;
   const got = points; points = [];
   change(() => {
-    const id = state.next++, n = state.items.filter(i => i.kind === kind).length + 1;
+    const id = ++ids, n = state.items.filter(i => i.kind === kind).length + 1;
     state.items.push({ id, kind, name: `${NAMES[kind]} ${n}`, points: got, up: 0, known: 0 });
     chosen = id;
   });
@@ -342,6 +357,7 @@ function place(p) {
   if (!inPhoto(p)) return;
   if (tool === 'area' && points.length >= 3 && Math.hypot(points[0][0] - p[0], points[0][1] - p[1]) * at.z < 16) return finishShape();
   if (points.length && Math.hypot(points.at(-1)[0] - p[0], points.at(-1)[1] - p[1]) * at.z < 4) return;
+  if (tool === 'area' && points.slice(0, -2).some((q, i) => crosses(q, points[i + 1], points.at(-1), p))) { controls(); draw(); return say_('That side would cross another. Go round the edge in order.', true); }
   points.push(p);
   if (points.length === k.most) {
     const why = k.stands && offTop();
@@ -360,19 +376,24 @@ async function traceBox({ box, up = 0, marks = [], mine, others = [] }) {
 }
 /** Run a slow job with the page showing that it is busy. */
 async function slowly(text, work) {
-  busy++; controls(); say_(text);
-  try { return await work(); } catch (e) { say_(`That did not work: ${e.message}`, true); return null; } finally { busy--; }
+  busy++; controls(); list(); say_(text);
+  try { return await work(); } catch (e) { say_(`That did not work: ${e.message}`, true); return null; } finally { busy--; list(); while (held?.before) await new Promise(r => setTimeout(r, 50)); } // do not cut into a drag
 }
 async function newOutline(box) {
   const mine = photo, found = await slowly('Finding the outline…', () => traceBox({ box }));
   if (photo !== mine) return;
   if (!found) { controls(); return say_('Nothing in that box stands out from what it is lying on. Try a tighter box, or a plainer background.', true); }
-  change(() => { const id = state.next++; state.items.push({ id, kind: 'outline', name: `Outline ${state.items.filter(i => i.kind === 'outline').length + 1}`, ...found, box, marks: [], up: 0, known: 0, room: 0 }); chosen = id; });
+  change(() => { const id = ++ids; state.items.push({ id, kind: 'outline', name: `Outline ${state.items.filter(i => i.kind === 'outline').length + 1}`, ...found, box, marks: [], up: 0, known: 0, room: 0 }); chosen = id; });
   say_('Traced. Now type how thick it is, or it will come out a little too big.');
 }
-async function retrace(id, edit) {
-  const i = item(id), next = { up: i.up, marks: i.marks, ...edit }, mine = photo, found = await slowly('Finding the outline…', () => traceBox({ ...i, ...next }));
-  if (photo !== mine || !item(id)) return controls();
+/** Trace again with something changed. One at a time, so that each starts from what the last one left. */
+let line = Promise.resolve();
+const retrace = (id, edit) => line = line.then(() => redo(id, edit));
+async function redo(id, edit) {
+  const i = item(id);
+  if (!i) return;
+  const was = i.rings, next = { up: i.up, marks: i.marks, ...edit(i) }, mine = photo, found = await slowly('Finding the outline…', () => traceBox({ ...i, ...next }));
+  if (photo !== mine || item(id)?.rings !== was) return controls();
   if (!found) { controls(); return say_('That left nothing to trace, so the outline is unchanged.', true); }
   change(() => Object.assign(item(id), next, found));
 }
@@ -401,7 +422,7 @@ async function findOthers(id) {
   const stem = i.name.replace(/\s*\d+$/, '') || 'Outline';
   change(() => {
     let n = Math.max(1, ...state.items.map(q => q.name.startsWith(stem) ? +q.name.slice(stem.length) || 0 : 0));
-    for (const g of got) state.items.push({ id: state.next++, kind: 'outline', name: `${stem} ${++n}`, marks: [], up: i.up, known: 0, room: i.room, ...g });
+    for (const g of got) state.items.push({ id: ++ids, kind: 'outline', name: `${stem} ${++n}`, marks: [], up: i.up, known: 0, room: i.room, ...g });
   });
   say_(`Found ${got.length} more.${rest} Delete any that do not belong.`);
 }
@@ -412,6 +433,11 @@ function around(ring, up) {
 }
 
 // ---------- pointer ----------
+/** Drop whatever is half done, and put back what it had moved. */
+function letGo() {
+  if (held?.before) state = held.before;
+  held = null; shapeBox = null; aim = null; magnify(null);
+}
 const fingers = new Map();
 let keyed = false, pinch = null;
 const spot = e => { const r = board.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -434,7 +460,7 @@ board.addEventListener('pointerdown', e => {
   const s = spot(e), touch = e.pointerType === 'touch';
   board.setPointerCapture(e.pointerId); fingers.set(e.pointerId, s); keyed = false;
   if (fingers.size === 2) { // a second finger turns whatever was happening into a pinch
-    held = null; shapeBox = null; aim = null; magnify(null);
+    letGo(); refresh();
     const [a, b] = [...fingers.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
     return draw();
   }
@@ -459,7 +485,7 @@ board.addEventListener('pointermove', e => {
     at.x += m[0] - pinch.m[0]; at.y += m[1] - pinch.m[1]; fitted = false; zoomBy(d / (pinch.d || 1), ...m); pinch = { d, m };
     return;
   }
-  if (!held) { if (points.length) { aim = toPhotoPx(...s); draw(); } board.style.cursor = tool !== 'move' || mark ? 'crosshair' : state && grab(s) ? 'move' : 'grab'; return; }
+  if (!held || held.key) { if (points.length && !held) { aim = toPhotoPx(...s); draw(); } board.style.cursor = tool !== 'move' || mark ? 'crosshair' : state && grab(s) ? 'move' : 'grab'; return; }
   if (held.pan) { at.x += s[0] - held.pan[0]; at.y += s[1] - held.pan[1]; held.pan = s; fitted = false; return draw(); }
   if (held.box) { shapeBox = [held.box, toPhotoPx(...s)]; return draw(); }
   if (held.fresh) { aim = settlePoint(...s, e.altKey); magnify(aim, s); return draw(); } // what you see is where it will go
@@ -474,9 +500,9 @@ board.addEventListener('pointermove', e => {
 function release(e) {
   if (!fingers.delete(e.pointerId)) return;
   if (pinch) { if (!fingers.size) pinch = null; return; }
+  if (e.type === 'pointercancel') { letGo(); return refresh(); }
   const h = held, s = spot(e); held = null; magnify(null);
-  if (!h || !photo) return;
-  if (e.type === 'pointercancel') { shapeBox = null; aim = null; if (h.before) { state = h.before; refresh(); } return draw(); }
+  if (!h || h.key || !photo) return;
   if (h.mark) return void addMark(toPhotoPx(...s));
   if (h.fresh) { aim = null; return place(settlePoint(...s, e.altKey)); }
   if (h.box) {
@@ -507,7 +533,8 @@ board.addEventListener('dblclick', () => { if (tool === 'area' && points.length 
 
 function addMark(p) {
   const i = item(mark.id);
-  if (i) retrace(i.id, { marks: [...i.marks, [p[0], p[1], mark.keep]] });
+  const spot = [p[0], p[1], mark.keep];
+  if (i) retrace(i.id, now => ({ marks: [...now.marks, spot] }));
 }
 
 // ---------- keyboard ----------
@@ -529,6 +556,7 @@ board.addEventListener('keydown', e => {
     if (tool === 'move') { // pick up what is under the aim, then put it down
       if (!held?.key) { const g = grab(s); if (g) { held = { key: true, ...g }; if (g.id) chosen = g.id; say_('Picked up. Move it with the arrows and press Enter to put it down.'); refresh(); } return; }
       const h = held; held = null;
+      if (h.id && !item(h.id)) return;
       return change(() => { if (h.id) { const i = item(h.id); i.points = i.points.map((q, n) => n === h.n ? settlePoint(...s, e.altKey) : q); } else { state.corners = state.corners.map((q, n) => n === h.corner ? settlePoint(...s, true) : q); state.unsure = false; turnToFit(); } });
     }
     if (!trusted()) return say_('Set the scale first: put the four corners on the card or paper.', true);
@@ -549,12 +577,12 @@ board.addEventListener('blur', () => { if (keyed) { magnify(null); keyed = false
 addEventListener('keydown', e => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && !/checkbox|file/.test(e.target.type);
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? travel(future, past) : travel(past, future); }
-  else if (e.key === 'Escape') { halt = true; if (points.length || mark || held) { points = []; mark = null; held = null; shapeBox = null; aim = null; magnify(null); controls(); draw(); } else setTool('move'); }
+  else if (e.key === 'Escape') { halt = true; if (points.length || mark || held) { letGo(); points = []; mark = null; message = ''; refresh(); } else setTool('move'); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && item(chosen)) { e.preventDefault(); remove(chosen); }
 });
 function remove(id) {
   const n = state.items.findIndex(i => i.id === id);
-  change(() => { state.items = state.items.filter(i => i.id !== id); chosen = 0; mark = null; });
+  change(() => { state.items = state.items.filter(i => i.id !== id); chosen = 0; mark = null; held = null; });
   const next = state.items[Math.min(n, state.items.length - 1)]; // keep the keyboard's place
   if (document.activeElement === document.body) (next ? document.querySelector(`[data-keep="pick${next.id}"]`) : board).focus({ preventScroll: true });
 }
@@ -567,11 +595,11 @@ function setTool(name) { tool = name; if (name !== 'move') checked = true; point
 const inUnit = v => v ? String(+(v / UNITS[unit].mm).toPrecision(5)) : '';
 function controls() {
   for (const b of $('tools').children) { b.setAttribute('aria-pressed', b.dataset.tool === tool); b.disabled = !state?.corners; }
-  $('undo').disabled = !past.length; $('redo').disabled = !future.length;
+  $('undo').disabled = !past.length && !points.length; $('redo').disabled = !future.length;
   $('done').hidden = !(tool === 'area' && points.length >= 3);
   $('next').hidden = $('wrong').hidden = !guesses.length; if (checked || busy || points.length || state?.items.length) $('wrong').hidden = true;
   $('picture').disabled = !camera; $('table').disabled = !state?.items.length;
-  $('ref').disabled = !state; $('custom').hidden = state?.ref !== 'other';
+  $('ref').disabled = !state?.corners; $('custom').hidden = state?.ref !== 'other';
   if (state) { $('ref').value = state.ref; for (const id of ['refw', 'refh']) if (document.activeElement !== $(id)) $(id).value = inUnit(state[id]); $('refunit').textContent = UNITS[unit].name; }
   if (!busy && !messageBad) $('hint').textContent = mark ? (mark.keep ? 'Press a place that should be part of it.' : 'Press a place that should not be part of it.') : message || (state?.unsure ? NO_REF : !checked && trusted() && tool === 'move' ? `Sizes come from the yellow frame, taken as ${refName()}. Is that right?` : TOOLS[tool][Math.min(TOOLS[tool].length - 1, 2 + points.length)]);
   if (!busy) { message = ''; messageBad = false; }
@@ -580,17 +608,23 @@ function controls() {
   else if (!refSize().w || !refSize().h) fit.textContent = 'Type how wide and how high it is.';
   else if (!camera) { fit.textContent = 'Those four corners do not make a rectangle seen from any angle. Drag them onto the reference.'; fit.className = 'bad'; }
   else if (state.unsure) fit.textContent = 'Drag the four corners onto your card or paper.';
-  else if (camera.misfit > 3) { fit.textContent = `The corners do not match ${refName()}. Check where they are, and that the right kind is chosen.`; fit.className = 'bad'; }
+  else if (camera.misfit >= 2) { fit.textContent = `The corners do not match ${refName()}. Check where they are, and that the right kind is chosen. If both are right, the photo may have been cropped: use the original.`; fit.className = 'bad'; }
   else {
     const lean = camera.view.tilt, odd = camera.odd?.map(item) || [], given = state.items.filter(i => i.known > 0).length - odd.length;
     // Two likely rectangles: say so, rather than let a wrong one pass for the scale.
     const rival = state.guess >= 0 && guesses.some((g, n) => n !== state.guess && g.score > guesses[state.guess].score - 0.12);
-    fit.textContent = `${rival ? 'Check that the yellow corners are on your card or paper, as something else here looks like one too. ' : ''}The yellow frame is taken as ${refName()}, seen ${lean < 8 ? 'from almost straight above' : `leaning ${lean.toFixed(0)}° from straight above`}.${given ? ` Also using ${given} length${given > 1 ? 's' : ''} you gave.` : ''}${lean > 60 ? ' That is a very low angle, so expect a wide ±.' : ''}`;
+    fit.textContent = `${rival ? 'Check that the yellow corners are on your card or paper, as something else here looks like one too. ' : ''}The yellow frame is taken as ${refName()}, seen ${lean < 8 ? 'from almost straight above' : `leaning ${lean.toFixed(0)}° from straight above`}.${state.ref === 'a4' ? ' A5 and A3 are the same shape, so say if it is one of those.' : ''}${given ? ` Also using ${given} length${given > 1 ? 's' : ''} you gave.` : ''}${lean > 60 ? ' That is a very low angle, so expect a wide ±.' : ''}`;
     if (odd.length) { fit.textContent = `${odd.map(i => `The ${say(i.known, 0, 1, unit).value} ${UNITS[unit].name} you gave for ${i.name}`).join(', and ')} ${odd.length > 1 ? 'do' : 'does'} not fit ${refName()}, so ${odd.length > 1 ? 'they are' : 'it is'} left out. Check that number, and that the yellow frame is on the right thing.`; fit.className = 'bad'; }
   }
 }
 
+// A field being left changes the list, and that must not pull a button out from under the press that left it.
+let pressing = false, later = false;
+addEventListener('pointerdown', e => { pressing = $('items').contains(e.target); }, true);
+for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => setTimeout(() => { pressing = false; if (later) list(); }));
 function list() {
+  later = pressing;
+  if (pressing) return;
   const items = state?.items || [], keep = document.activeElement?.dataset?.keep;
   $('empty').hidden = items.length > 0;
   const many = items.filter(i => i.kind === 'outline' && results.get(i.id)).map(i => results.get(i.id).values), tally = $('tally');
@@ -617,12 +651,12 @@ function list() {
     const field = (label, value, set, wide) => {
       const input = el('input', { type: wide ? 'text' : 'number', value, id: `f${i.id}${label[0]}` }); input.dataset.keep = input.id;
       if (!wide) { input.min = 0; input.step = 'any'; input.inputMode = 'decimal'; }
-      input.onchange = () => { const v = wide ? input.value.trim().slice(0, 80) : Math.max(0, parseFloat(input.value) || 0); set(v); };
+      input.onchange = () => { const v = wide ? plain(input.value) : Math.max(0, parseFloat(input.value) || 0); set(v); };
       more.append(el('label', { className: wide ? 'wide' : '' }, label, input));
     };
     const u = UNITS[unit], round = inUnit, shape = both || i.kind === 'area';
     field('Name', i.name, v => change(() => { item(i.id).name = v || i.name; }), true);
-    field(both ? `How thick it is, ${u.name}` : `Raised above the surface, ${u.name}`, round(i.up), v => both ? retrace(i.id, { up: v * u.mm }) : change(() => { item(i.id).up = v * u.mm; }));
+    field(both ? `How thick it is, ${u.name}` : `Raised above the surface, ${u.name}`, round(i.up), v => both ? retrace(i.id, () => ({ up: v * u.mm })) : change(() => { item(i.id).up = v * u.mm; }));
     if (KINDS[i.kind]?.one) field(`Known true size, ${u.name}`, round(i.known), v => change(() => { item(i.id).known = v * u.mm; }));
     if (shape && camera) field(`Room to leave round it when cut, ${u.name}`, round(i.room), v => change(() => { item(i.id).room = Math.min(v * u.mm, 1e4); }));
     if (both) {
@@ -630,7 +664,7 @@ function list() {
       more.append(el('div', { className: 'row' }, toggle(1, 'Add a missed bit'), toggle(0, 'Take a bit out'), el('button', { textContent: 'Find others like it', disabled: !!busy, onclick: () => findOthers(i.id) })));
     }
     if (shape && r) {
-      const out = (name, text, make) => el('button', { textContent: text, onclick: () => { try { save(make(drawn(i)), `${slug(i.name)}.${name}`, i.room ? ` It has ${inUnit(i.room)} ${u.name} of room all round.` : ''); } catch (e) { say_(e.message, true); } } });
+      const out = (name, text, make) => el('button', { textContent: text, disabled: !!busy, onclick: () => { try { save(make(drawn(i)), `${slug(i.name)}.${name}`, i.room ? ` It has ${inUnit(i.room)} ${u.name} of room all round.` : ''); } catch (e) { say_(e.message, true); } } });
       const kinds = [out('pdf', 'Full-size print', printed), out('svg', 'SVG', q => new Blob([toSvg(q)], { type: 'image/svg+xml' })), out('dxf', 'DXF', q => new Blob([toDxf(q)], { type: 'image/vnd.dxf' }))];
       if (both) kinds.push(out('stl', 'STL', q => new Blob([toStl(q, i.up || 3)], { type: 'model/stl' })));
       more.append(el('div', { className: 'row' }, ...kinds), el('p', { textContent: `The print is a PDF, over several sheets if need be. SVG and DXF are for cutters and drawing programs.${both ? ` STL is for 3-D printing, ${i.up ? 'as thick as you said' : '3 mm thick unless you say how thick it is'}.` : ''}` }));
@@ -680,7 +714,7 @@ async function savePicture() {
 }
 
 function saveTable() {
-  const cell = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const cell = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['Name', 'What', 'Size', 'Plus or minus', 'Unit']];
   for (const i of state.items) {
     const r = results.get(i.id), gives = i.kind === 'outline' ? [['long', 1], ['wide', 1], ['area', 2]] : KINDS[i.kind].gives;
@@ -693,10 +727,10 @@ async function flatCopy(drag) {
   const on = boxOn(drag);
   if (!on) return say_('That is beyond where the surface can be seen.', true);
   const { box: b, turn, V: v } = on, w = b[2] - b[0], h = b[3] - b[1], m = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-  // As sharp as the photo is there, up to 300 dots an inch and 24 megapixels.
+  // As sharp as the photo is there, up to 300 dots an inch and the 16 megapixels that phones allow.
   const p = v.toPhoto(...m), q = v.toPhoto(m[0] + 1, m[1]), r = v.toPhoto(m[0], m[1] + 1);
   if (!p || !q || !r) return;
-  const density = Math.min(300 / 25.4, 1.2 * Math.max(Math.hypot(q[0] - p[0], q[1] - p[1]), Math.hypot(r[0] - p[0], r[1] - p[1])), Math.sqrt(24e6 / (w * h)), 8000 / Math.max(w, h));
+  const density = Math.min(300 / 25.4, 1.2 * Math.max(Math.hypot(q[0] - p[0], q[1] - p[1]), Math.hypot(r[0] - p[0], r[1] - p[1])), Math.sqrt(16e6 / (w * h)), 8000 / Math.max(w, h));
   busy++; controls(); say_('Flattening…');
   try {
     const f = await ask('flat', v.p, v.size, turn, b, density);
@@ -707,7 +741,7 @@ async function flatCopy(drag) {
     const s = x => say(x, 0.002 * x, 1, unit).value;
     say_(`Saved flat.png, ${s(w)} × ${s(h)} ${UNITS[unit].name}. Print it at 100% and it comes out true to size.`);
   } catch (e) { say_(`The flat copy could not be made: ${e.message}`, true); }
-  finally { busy--; const [t, bad] = [message, messageBad]; controls(); say_(t, bad); }
+  finally { busy--; list(); const [t, bad] = [message, messageBad]; controls(); say_(t, bad); }
 }
 
 // ---------- wiring ----------

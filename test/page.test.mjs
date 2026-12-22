@@ -1,12 +1,14 @@
 // The page as a person uses it, in a hidden Chrome. Skipped where there is no Chrome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chrome, openPage } from './browser.mjs';
 import { camera, parcel } from '../web/make-sample.mjs';
 import { pack } from '../src/file.js';
+import { render, lookAt } from './scene.mjs';
+import { savePng } from './png-write.mjs';
 
 const here = f => decodeURIComponent(new URL(f, import.meta.url).pathname), url = new URL('../docs/index.html', import.meta.url).href;
 if (chrome) execFileSync(process.execPath, [here('../build.mjs')]);
@@ -80,11 +82,11 @@ page('a tampered picture cannot run code or break the page', {}, async p => {
   const photo = new Uint8Array(readFileSync(here('../web/sample.jpg'))), good = JSON.parse(readFileSync(here('../web/sample.json'), 'utf8'));
   await p.run('$("picture").click()');
   const shell = new Uint8Array(readFileSync(await p.file('measured.png')));
-  const cases = [{ ...good, items: [{ ...good.items[0], name: '<img src=x onerror=window.hit=1>' }] }, { ...good, items: [{ kind: '__proto__', points: [] }, { kind: 'length', points: [[1, 2]] }, null, 7] }, { ...good, ref: 'constructor' }, { ...good, corners: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]] }];
+  const cases = [{ ...good, items: [{ ...good.items[0], name: '<img src=x onerror=window.hit=1>' }] }, { ...good, items: [{ kind: '__proto__', points: [] }, { kind: 'length', points: [[1, 2]] }, null, 7] }, { ...good, ref: 'constructor' }, { ...good, unit: 'constructor' }, { ...good, items: [{ ...good.items[2], rings: [good.items[2].rings[0].map((q, n) => n ? q : [0, -90000])] }] }, { ...good, corners: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]] }];
   for (const [n, state] of cases.entries()) {
     const f = join(p.saved, `bad${n}.png`); writeFileSync(f, pack(shell, state, photo));
     await p.run('void (window.old = photo)'); await p.upload('#file', f); await p.until('photo !== window.old && !waiting.size');
-    assert.equal(await p.run('window.hit'), undefined);
+    assert.equal(await p.run('window.hit'), undefined); assert.ok(!(await p.run('$("items").textContent')).includes('NaN'));
   }
   await p.fresh();
 });
@@ -108,6 +110,64 @@ page('on a phone: fits, taps and pinches', { phone: true, width: 390, height: 84
   const z = await p.run('at.z'), [u, v] = await p.point(60, 40);
   await touch('touchStart', [u - 20, v]); await touch('touchStart', [u - 20, v], [u + 20, v]); await touch('touchMove', [u - 60, v], [u + 60, v]); await touch('touchEnd');
   near(await p.run('at.z') / z, 3, 0.2, 'pinch'); assert.equal(await p.run('state.items.length + points.length'), 1);
+});
+
+page('a slip is put right or explained, not turned into a wrong size', {}, async p => {
+  await p.fresh();
+  const length = async (a, b) => { await p.run('setTool("length")'); await p.click(...await p.point(...a)); await p.click(...await p.point(...b)); return p.value(); };
+  // Corners handed over in mirror order.
+  const true_ = await length([10, 70], [110, 70]);
+  await p.run('change(() => { state.corners = [1, 0, 3, 2].map(n => state.corners[n]); turnToFit(); })'); near(await p.value(), true_, 0.5, 'after mirrored corners');
+  // A top pressed below the foot is asked for again, and the foot is kept.
+  await p.run('setTool("height")');
+  await p.click(...await p.point(...corner(w, d), up)); await p.click(...await p.point(...corner(w, d), 0));
+  assert.match(await p.run('$("hint").textContent'), /top has to be above/); assert.equal(await p.run('points.length'), 1);
+  // An area whose sides cross, and Undo taking back a point at a time.
+  await p.run('setTool("area")');
+  for (const c of [[0, 65], [40, 65], [0, 85], [40, 85]]) await p.click(...await p.point(...c));
+  await p.run('finishShape()'); assert.match(await p.run('$("hint").textContent'), /would cross/);
+  await p.run('$("undo").click()'); assert.equal(await p.run('points.length'), 3); await p.run('setTool("move")');
+  // A known size that cannot be right is named and left out.
+  await p.run('chosen = state.items[0].id; change(() => { item(chosen).known = 12; })');
+  assert.match(await p.run('$("fit").textContent'), /for Length 1 does not fit/); near(await p.value(), true_, 0.5, 'with a wrong known size');
+  // Escape in the middle of a drag, and a pinch that starts on a corner, change nothing.
+  const before = await p.run('JSON.stringify(state)'), [u, v] = await p.point(110, 70);
+  await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: u, y: v, button: 'left', clickCount: 1 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: u + 60, y: v, button: 'left', buttons: 1 });
+  assert.notEqual(await p.run('JSON.stringify(state)'), before);
+  await p.key('Escape'); await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: u + 60, y: v, button: 'left' });
+  assert.equal(await p.run('JSON.stringify(state)'), before);
+});
+
+page('work done while a slow job runs is not lost or crossed', {}, async p => {
+  await p.fresh();
+  await p.run('setTool("outline")'); await p.drag(await p.point(8, 60), await p.point(112, 128)); await p.until('item(chosen)?.kind === "outline"');
+  // Undo the outline while it is being traced again; the next thing made must not inherit the thickness.
+  await p.run('void retrace(chosen, () => ({ up: 9 })); travel(past, future); setTool("length")');
+  await p.click(...await p.point(10, 70)); await p.click(...await p.point(110, 70)); await p.until('!busy && !waiting.size');
+  assert.equal(await p.run('state.items.length'), 1); assert.equal(await p.run('state.items[0].up'), 0);
+  // Two corrections in quick succession both count.
+  await p.run('setTool("outline")'); await p.drag(await p.point(8, 60), await p.point(112, 128)); await p.until('item(chosen)?.kind === "outline"');
+  await p.run('for (const m of [[1, 1, 0], [2, 2, 0]]) void retrace(chosen, now => ({ marks: [...now.marks, m] }))'); await p.until('item(chosen).marks.length === 2');
+  // A file that is not a photo, dropped during a search, does not stop it.
+  await p.run('window.old = photo; void 0'); await p.upload('#file', here('../web/sample.jpg')); await p.until('photo !== window.old');
+  await p.run('void open(new Blob(["no"]))'); await p.until('state?.guess === 0 && camera');
+});
+
+page('find the others, name them, and print one at full size', {}, async p => {
+  const size = { width: 1200, height: 900 }, view = lookAt({ at: [40, 30], far: 330, tilt: 10, focal: 1000, size }), disc = (x, y) => [Array.from({ length: 50 }, (_, i) => [x + 11 * Math.cos(i * Math.PI / 25), y + 11 * Math.sin(i * Math.PI / 25)])];
+  const spots = [[60, -10], [100, 0], [60, 60], [0, 70], [-40, 60]], file = join(p.saved, 'washers.png');
+  mkdirSync(p.saved, { recursive: true });
+  savePng(file, render({ camera: view, surface: 'pale', over: 1, sheets: [{ x: -60, y: -40, w: 85.6, h: 54, round: 3.2, colour: [36, 66, 140], print: 'card' }], things: spots.map(q => ({ rings: disc(...q), up: 1, colour: [90, 60, 40] })) }));
+  await p.upload('#file', file); await p.until('photo.image.width === 1200 && state?.guess === 0 && camera');
+  assert.match(await p.run('$("hint").textContent'), /yellow frame, taken as a bank/); assert.equal(await p.run('$("wrong").hidden'), false);
+  const at = async (x, y) => p.run(`(() => { const r = board.getBoundingClientRect(), q = toScreen(${JSON.stringify(view.toPhoto(x, y))}); return [q[0] + r.left, q[1] + r.top]; })()`), press = name => p.run(`[...document.querySelectorAll("#items button")].find(b => b.textContent === ${JSON.stringify(name)}).click()`);
+  await p.run('setTool("outline")'); await p.drag(await at(44, -26), await at(76, 6)); await p.until('item(chosen)?.kind === "outline" && !busy');
+  await p.run('item(chosen).name = "Coin 1"'); await press('Find others like it'); await p.until('state.items.length === 5 && !busy');
+  assert.deepEqual(await p.run('state.items.map(i => i.name)'), ['Coin 1', 'Coin 2', 'Coin 3', 'Coin 4', 'Coin 5']);
+  for (const n of [0, 1, 2, 3, 4]) near(await p.run(`results.get(state.items[${n}].id).values[0]`), 22, 1.5, `coin ${n + 1}`);
+  assert.match(await p.run('$("tally").textContent'), /^5 outlines/);
+  await press('Full-size print'); assert.ok(readFileSync(await p.file('coin-1.pdf')).toString('latin1').startsWith('%PDF-1.4'));
+  await p.run('travel(past, future)'); assert.equal(await p.run('state.items.length'), 1);
 });
 
 test('the page', { concurrency: 3 }, t => Promise.all(jobs.map(j => j(t))));

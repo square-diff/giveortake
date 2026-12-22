@@ -120,6 +120,18 @@ function firstPose(corners, w, h, f, cx, cy) {
 const STEPS = [1e-5, 1e-5, 1e-5, 1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-2, 1e-2, 1e-3, 1e-3];
 
 /**
+ * What is known of the lens before looking, as [value, sd] in pixels. Phones cut their 16:9 and
+ * square pictures out of a 4:3 one, which is what the file's focal length goes by. Any other shape
+ * has been cropped by hand, and then neither that number nor the middle of the picture can be relied on.
+ */
+function lens(focal35, { width, height }) {
+  const long = Math.max(width, height), short = Math.min(width, height), is = shape => Math.abs(long / short / shape - 1) < 0.01;
+  const diagonal = is(16 / 9) ? long * 1.25 : is(1) ? short * 5 / 3 : Math.hypot(long, short), whole = [4 / 3, 3 / 2, 16 / 9, 1].some(is);
+  // Without data from the file, assume a phone's main lens but accept anything from wide to tele.
+  return { focal: diagonal * (whole && focal35 || 26) / 43.27, focalSd: whole ? focal35 ? 0.04 : 0.35 : 0.5, middleSd: (whole ? 0.012 : 0.15) * diagonal };
+}
+
+/**
  * Work out the camera.
  * @param corners four photo points, clockwise from the reference's top left: [u, v, sd] in pixels
  * @param ref     { w, h, sd } in mm, w along the first side
@@ -131,11 +143,8 @@ const STEPS = [1e-5, 1e-5, 1e-5, 1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-2, 1e-2, 1e-3,
  * @returns { view, covariance, misfit } or null. A misfit well above 1 means "not that rectangle".
  */
 export function calibrate(corners, ref, size, { focal35 = 0, known = [], quick = false } = {}) {
-  const diagonal = Math.hypot(size.width, size.height);
-  const cx = size.width / 2, cy = size.height / 2;
-  // Without data from the file, assume a phone's main lens but accept anything from wide to tele.
-  const focal = diagonal * (focal35 || 26) / 43.27, focalSd = focal35 ? 0.04 : 0.35;
-  const priors = [[F, Math.log(focal), focalSd], [BEND, 0, 0.004], [CX, cx, 0.012 * diagonal], [CY, cy, 0.012 * diagonal], [W, ref.w, ref.sd], [H, ref.h, ref.sd]];
+  const cx = size.width / 2, cy = size.height / 2, { focal, focalSd, middleSd } = lens(focal35, size);
+  const priors = [[F, Math.log(focal), focalSd], [BEND, 0, 0.004], [CX, cx, middleSd], [CY, cy, middleSd], [W, ref.w, ref.sd], [H, ref.h, ref.sd]];
   const misses = (p, extra) => {
     const c = view(p, size), out = [];
     for (let i = 0; i < 4; i++) {
@@ -163,12 +172,14 @@ export function calibrate(corners, ref, size, { focal35 = 0, known = [], quick =
   }
   if (!best) return null;
   // Eight corner coordinates, less six for the pose, leave two that can disagree.
-  return { view: view(best.x, size), covariance: best.covariance, misfit: Math.sqrt(best.cost / (2 + known.length)) };
+  const misfit = Math.sqrt(best.cost / (2 + known.length)), worse = Math.max(1, misfit) ** 2; // a poor fit is trusted less
+  return { view: view(best.x, size), covariance: best.covariance.map(r => r.map(v => v * worse)), misfit };
 }
 
 /**
  * Run `measure(view, points)` and say how sure the answer is.
- * @param points photo points [u, v, sd]
+ * @param points photo points [u, v, sd], or [u, v, sd, angle, along] for one that was pulled onto an
+ *               edge: sd holds in the direction of `angle`, and `along` at right angles to it
  * @returns { values, sds, from } where `from` splits the first value's variance by cause.
  */
 export function withDoubt(camera, points, measure) {
@@ -177,7 +188,7 @@ export function withDoubt(camera, points, measure) {
   if (!values) return null;
   const byCamera = jacobian(p => measure(view(p, c.size), points), c.p, STEPS);
   const flat = points.flatMap(p => [p[0], p[1]]);
-  const unflat = x => points.map((p, i) => [x[2 * i], x[2 * i + 1], p[2]]);
+  const unflat = x => points.map((p, i) => [x[2 * i], x[2 * i + 1], ...p.slice(2)]);
   const byPoint = flat.length ? jacobian(x => measure(c, unflat(x)), flat, flat.map(() => 0.05)) : values.map(() => []);
   if (!byCamera || !byPoint) return null;
   const sds = [], from = { points: 0, size: 0, camera: 0 };
@@ -186,7 +197,7 @@ export function withDoubt(camera, points, measure) {
     let cam = 0, size = 0, pts = 0;
     for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) cam += J[i] * covariance[i][j] * J[j];
     for (const i of [W, H]) size += covariance[i][i] * J[i] * J[i];
-    byPoint[k].forEach((d, i) => { pts += (d * points[i >> 1][2]) ** 2; });
+    points.forEach(([, , sd, angle = 0, along = sd], i) => { const [a, b] = byPoint[k].slice(2 * i), c = Math.cos(angle), s = Math.sin(angle); pts += ((a * c + b * s) * sd) ** 2 + ((b * c - a * s) * along) ** 2; });
     sds.push(Math.sqrt(Math.max(0, cam) + pts));
     if (!k) Object.assign(from, { points: pts, size: Math.min(size, cam), camera: Math.max(0, cam - size) });
   });

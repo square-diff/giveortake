@@ -10,6 +10,12 @@ function acrossCircle([a, b, c]) {
   return apart(a, b) * apart(b, c) * apart(c, a) * 2 / Math.abs(d);
 }
 
+const turn = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+/** Whether the line from a to b crosses the one from c to d. */
+export const crosses = (a, b, c, d) => turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
+/** Whether any two sides of a closed ring cross. */
+export const crossed = r => r.some((a, i) => r.some((c, j) => j > i + 1 && crosses(a, r[i + 1], c, r[(j + 1) % r.length])));
+
 /** The corners of a rubber band stretched round some points. */
 export function hull(points) {
   const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), out = [];
@@ -42,7 +48,7 @@ export function tightBox(points) {
  */
 export const KINDS = {
   length: { least: 2, most: 2, gives: [['length', 1]], one: true, of: p => [path(p)] },
-  area: { least: 3, most: Infinity, gives: [['area', 2], ['edge', 1]], of: p => [Math.abs(ringArea(p)), path([...p, p[0]])] },
+  area: { least: 3, most: Infinity, gives: [['area', 2], ['edge', 1]], of: p => [crossed(p) ? NaN : Math.abs(ringArea(p)), path([...p, p[0]])] },
   circle: { least: 3, most: 3, gives: [['across', 1]], one: true, of: p => [acrossCircle(p)] },
   angle: { least: 3, most: 3, gives: [['angle', 'deg']], of: ([a, b, c]) => [Math.abs(Math.atan2((a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]), (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]))) * 180 / Math.PI] },
   height: { least: 2, most: 2, gives: [['height', 1]], one: true, stands: true, of: () => [] },
@@ -92,6 +98,7 @@ function plainMeasure(camera, item) {
   });
   if (!result) return null;
   const full = surfaceRings(camera, item), edge = 0.5 * item.grain;
+  if (!full.flat().every(Boolean)) return null;
   const round = full.reduce((s, r) => s + path([...r, r[0]]), 0);
   result.values = [...tightBox(full[0]).slice(0, 2), Math.abs(ringArea(full[0])) - full.slice(1).reduce((s, r) => s + Math.abs(ringArea(r)), 0)];
   const own = [1.5 * edge, 1.5 * edge, round * edge];

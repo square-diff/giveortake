@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { calibrate, REFERENCES } from '../src/camera.js';
 import { findReference, bestReference, snap } from '../src/detect.js';
 import { cut } from '../src/cut.js';
-import { trace, loops, ringArea } from '../src/trace.js';
-import { simplify, flatten, toSvg, toDxf, toStl, triangles } from '../src/outline.js';
-import { calibrateWith, measure, say, tightBox, advice } from '../src/measure.js';
+import { trace, loops, ringArea, evenly } from '../src/trace.js';
+import { alike } from '../src/alike.js';
+import { simplify, flatten, toSvg, toDxf, toStl, toPdf, grow, triangles } from '../src/outline.js';
+import { calibrateWith, measure, say, tightBox, advice, crossed } from '../src/measure.js';
 import { focalLength, setScale, pack, unpack } from '../src/file.js';
 import { render, lookAt, random } from './scene.mjs';
 import { SHAPES } from './shapes.mjs';
@@ -170,5 +171,72 @@ test('focal length is read from EXIF, and bad files are survived', () => {
     v.setUint16(base + 26, 1, little); v.setUint16(base + 28, 0xa405, little); v.setUint16(base + 36, 26, little);
     assert.equal(focalLength(b), 26);
     for (let n = 0; n < 60; n++) assert.equal(focalLength(b.slice(0, n)) || 26, 26);
+  }
+});
+
+test('a photo of an odd shape has been cropped, so the lens data in it is not trusted', () => {
+  const cut = { width: 1000, height: 900 }, c = lookAt({ at: [60, 40], far: 500, tilt: 40, focal: 1300, size: cut });
+  const got = calibrate(seen(c, REFERENCES.card), REFERENCES.card, cut, { focal35: 26 });
+  assert.ok(got.misfit < 1, `misfit ${got.misfit}`);
+  assert.ok(calibrate(seen(c, REFERENCES.card), REFERENCES.card, { width: 1200, height: 900 }, { focal35: 26 }).misfit > got.misfit);
+});
+
+test('a length that does not fit is left out and named, and one that fits is used', () => {
+  const c = lookAt({ at: [60, 40], far: 500, tilt: 30, focal, size }), ends = [[-20, 100], [150, 100]].map(p => [...c.toPhoto(...p), 0.5]), of = known => calibrateWith(seen(c, REFERENCES.card), REFERENCES.card, size, 0, [{ id: 5, kind: 'length', points: ends, known }]);
+  assert.deepEqual(of(17).odd, [5]);
+  near(measure(of(17), { kind: 'length', points: ends }).values[0], 170, 3, 'left out');
+  const plain = measure(of(0), { kind: 'length', points: ends }).sds[0], told = measure(of(170), { kind: 'length', points: ends }).sds[0];
+  assert.deepEqual(of(170).odd, []); assert.ok(told < plain);
+});
+
+test('a point on an edge is only sure square to it', () => {
+  const c = lookAt({ at: [60, 40], far: 500, tilt: 0, focal, size }), camera = calibrate(seen(c, REFERENCES.card), REFERENCES.card, size, {}), [a, b] = [[0, 90], [100, 90]].map(p => c.toPhoto(...p));
+  const along = measure(camera, { kind: 'length', points: [[...a, 0.5, Math.PI / 2, 8], [...b, 0.5]] }).sds[0], square = measure(camera, { kind: 'length', points: [[...a, 0.5, 0, 8], [...b, 0.5]] }).sds[0];
+  assert.ok(along > 8 * 500 / focal * 0.9 && square < along / 3, `${along} ${square}`);
+});
+
+test('a top below its foot and an area that crosses itself have no size', () => {
+  const c = lookAt({ at: [60, 40], far: 500, tilt: 45, focal, size }), camera = calibrate(seen(c, REFERENCES.card), REFERENCES.card, size, {}), px = (x, y, up) => [...c.toPhoto(x, y, up), 0.5];
+  near(measure(camera, { kind: 'height', points: [px(60, 90, 0), px(60, 90, 40)] }).values[0], 40, 1, 'height');
+  assert.equal(measure(camera, { kind: 'height', points: [px(60, 90, 40), px(60, 90, 0)] }), null);
+  assert.equal(measure(camera, { kind: 'area', points: [px(0, 60), px(50, 60), px(0, 90), px(50, 90)] }), null);
+  assert.equal(crossed([[0, 0], [1, 0], [1, 1], [0, 1]]), false);
+});
+
+test('things like the first are found, a pair that touch are told apart, and other things are left', () => {
+  const disc = (x, y, r = 11) => [Array.from({ length: 50 }, (_, i) => [x + r * Math.cos(i * Math.PI / 25), y + r * Math.sin(i * Math.PI / 25)])], view = { width: 1000, height: 750 };
+  const camera = lookAt({ at: [40, 30], far: 330, tilt: 12, focal: 900, size: view }), up = 1, card = [[-60, -40], [25.6, -40], [25.6, 14], [-60, 14]];
+  const spots = [[60, -10], [100, 0], [60, 60], [82.4, 60], [0, 70], [-40, 60]], image = render({ camera, surface: 'pale', over: 1, sheets: [{ x: -60, y: -40, w: 85.6, h: 54, round: 3.2, colour: [36, 66, 140], print: 'card' }], things: [...spots.map(p => ({ rings: disc(...p), up, colour: [90, 60, 40] })), { rings: disc(100, 35, 9), up, colour: [40, 140, 60] }] });
+  const first = trace(image, camera, [45, -25, 75, 5], { up }), { spots: found } = alike(image, camera, { ...first, up }, [card.map(p => camera.toPhoto(...p))], card.map(p => camera.toPhoto(...p)));
+  assert.equal(found.length, 5);
+  for (const f of found) {
+    const ring = trace(image, camera, f.box, { up, mine: f.mine, others: f.others }).rings[0].map(p => camera.toSurface(...p, up)), [long, wide] = tightBox(ring);
+    near(long, 22, 0.8, 'across'); near(wide, 22, 0.8, 'across');
+    assert.ok(spots.slice(1).some(([x, y]) => Math.hypot(ring.reduce((s, p) => s + p[0], 0) / ring.length - x, ring.reduce((s, p) => s + p[1], 0) / ring.length - y) < 1));
+  }
+});
+
+test('the visible side and the shadow of a thick thing are left out of its outline', () => {
+  const view = { width: 1000, height: 750 }, camera = lookAt({ at: [0, 0], far: 330, tilt: 25, focal: 900, size: view }), up = 10, rings = [[[-35, -20], [35, -20], [35, 20], [-35, 20]]];
+  const image = render({ camera, surface: 'pale', over: 1, things: [{ rings, up, colour: [200, 60, 50] }] }), got = trace(image, camera, [-50, -35, 55, 40], { up }), [long, wide] = tightBox(got.rings[0].map(p => camera.toSurface(...p, up)));
+  near(long, 70, 1.2, 'long'); near(wide, 40, 1.2, 'wide');
+});
+
+test('room left all round grows the outside and shrinks the holes', () => {
+  const grown = grow(SHAPES.plate.shapes.map(s => evenly(flatten(s, 0.01), 400)), 1.5), [a, b, c] = grown.map(r => simplify(r, 0.05));
+  assert.equal(grown.length, 3);
+  const [long, wide] = tightBox(grown[0]); near(long, 83, 0.05, 'long'); near(wide, 43, 0.05, 'wide');
+  assert.ok(a.path.length <= 10); near(b.circle[2], 2.5, 0.05, 'hole'); near(c.circle[2], 2.5, 0.05, 'hole');
+});
+
+test('a print is a sound PDF at true size, on as few sheets as will do', () => {
+  const { shapes } = SHAPES.plate, one = toPdf(shapes, [210, 297]), big = toPdf([{ path: [[0, 0, 0], [500, 0, 0], [500, 180, 0], [0, 180, 0]] }], [210, 297]);
+  assert.equal(one.sheets, 1); assert.equal(big.sheets, 2); // two on their side, rather than three upright
+  for (const { file, sheets } of [one, big]) {
+    const table = file.slice(file.lastIndexOf('xref\n', file.lastIndexOf('trailer'))), starts = [...table.matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
+    starts.forEach((at, i) => assert.ok(file.startsWith(`${i + 1} 0 obj\n`, at), `object ${i + 1}`));
+    assert.equal(+file.match(/startxref\n(\d+)/)[1], file.indexOf('xref\n0 ')); assert.equal(file.match(/\/Type \/Page /g).length, sheets);
+    for (const [, n, body] of file.matchAll(/\/Length (\d+) >>\nstream\n([^]*?)\nendstream/g)) assert.equal(body.length, +n);
+    near(+file.match(/^([\d.]+) 0 0 -/m)[1], 72 / 25.4, 0.001, 'points to the millimetre');
   }
 });

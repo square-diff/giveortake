@@ -171,24 +171,44 @@ function topOnly(given, w, h, px, [dx, dy, shrink], shaded) {
   const shows = ({ left, kept }) => { let n = 0, good = 0; for (const i of kept) if (!band[i] && rim(left, i)) { n++; good += near[i] > clear; } return n < 0.06 * outer.length || kept.length < 0.2 * cells.length ? 0 : good / n; };
   const far = Math.hypot(dx, dy), foot = far >= 1 ? undo(cells, mask, [0, 0, 0, 0, 0, 1]) : null, tries = [];
   if (foot) tries.push({ ...foot, good: shows(foot), depth: 1 });
+  const line = cells.filter(i => rim(mask, i)), thin = line.filter((_, k) => k % Math.ceil(line.length / 500) === 0), most = 0.16 * Math.max(w, h), murky = new Uint8Array(w * h);
+  for (const i of cells) murky[i] = +shaded(px[3 * i], px[3 * i + 1], px[3 * i + 2]);
   for (const start of foot ? [foot, null] : [null]) {
-    const look = (angle, long) => {
-      const d = start ? 1 : 0, u = undo(start ? start.kept : cells, mask, [0, 0, d, long * Math.cos(angle), long * Math.sin(angle), d]);
-      // What a shadow covers has to look like the surface in shadow.
-      const dark = u.gone.filter((_, k) => k % 5 === 0), like = dark.filter(i => shaded(px[3 * i], px[3 * i + 1], px[3 * i + 2])).length / (dark.length || 1);
-      return { ...u, angle, long, good: like > 0.6 ? shows(u) : 0 };
+    const from = start ? start.left : mask, d = start ? 1 : 0;
+    const look = (sx, sy) => {
+      const u = undo(start ? start.kept : cells, mask, [0, 0, d, sx, sy, d]);
+      // What goes has to look like the surface in shadow, except what hangs below the edge of what stays: that is its side.
+      const side = i => { const x = i % w, y = i / w | 0; for (let t = 0.1; t < 1.05; t += 0.1) if (u.left[at(x - t * (dx - shrink * (x - w / 2)), y - t * (dy - shrink * (y - h / 2)))]) return true; return false; };
+      const dark = u.gone.filter((i, k) => k % 5 === 0 && !(d && side(i))), like = dark.filter(i => murky[i]).length;
+      return { ...u, sx, sy, good: like > 0.5 * dark.length ? shows(u) : 0 };
     };
-    let best = null;
-    for (let q = 0; q < 24; q++) for (let long = 3; long < 0.16 * Math.max(w, h); long *= 1.3) { const t = look(q * Math.PI / 12, long); if (t.good > (best?.good ?? 0.3)) best = t; }
+    // Every shadow that could be, judged quickly: its far edge, slid back, should land on an edge, and be dark on the way.
+    const rough = [];
+    for (let sy = -most; sy <= most; sy += 1.5) for (let sx = -most; sx <= most; sx += 1.5) {
+      if (sx * sx + sy * sy < 9 || sx * sx + sy * sy > most * most) continue;
+      let n = 0, good = 0, dark = 0;
+      for (const p of thin) {
+        const x = p % w, y = p / w | 0, fx = d * (dx - shrink * (x - w / 2)), fy = d * (dy - shrink * (y - h / 2)), i = at(x - fx - sx, y - fy - sy);
+        if (i < 0 || !from[i] || band[i] || !mask[at(x - sx, y - sy)] || !mask[at(x - sx / 2, y - sy / 2)] || !mask[at(x - sx / 4, y - sy / 4)]) continue;
+        n++; good += near[i] > clear; dark += murky[at(x - sx / 2, y - sy / 2)];
+      }
+      if (n > 0.06 * thin.length && good > 0.4 * n && dark > 0.5 * n) rough.push([good / n, sx, sy]);
+    }
+    const tried = [];
+    for (const [, sx, sy] of rough.sort((a, b) => b[0] - a[0])) { if (tried.length > 17) break; if (tried.every(t => Math.hypot(t.sx - sx, t.sy - sy) > 2.5)) tried.push(look(sx, sy)); }
+    // Of those that fit about as well as any, take the one that covers most: a short one can stop at
+    // the line between the side and its shadow, and look every bit as good.
+    const pick = list => { const top = Math.max(0.3, ...list.map(t => t.good)); return list.filter(t => t.good > top - 0.08).sort((a, b) => a.kept.length - b.kept.length)[0]; };
+    let best = pick(tried);
     if (!best) continue;
-    for (const [da, dl] of [[0.13, 0], [-0.13, 0], [0, 1.13], [0, 0.88], [0.06, 0], [-0.06, 0], [0, 1.06], [0, 0.94]]) { const t = look(best.angle + da, best.long * (dl || 1)); if (t.good > best.good) best = t; }
+    best = pick([best, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => look(best.sx + x, best.sy + y))]);
     tries.push({ ...best, depth: start ? 2 : 0 });
     if (start || !foot) continue;
     const both = undo(best.kept, best.left, [0, 0, 0, 0, 0, 1]);
     tries.push({ ...both, good: shows(both), depth: 1.5 });
   }
   // The smear that starts from the known thickness has less room to fit by chance, so it goes first.
-  const most = Math.max(...tries.map(t => t.good)), best = most > 0.62 ? tries.sort((a, b) => b.depth - a.depth).find(t => t.good > most - 0.2) : null;
+  const top = Math.max(...tries.map(t => t.good)), best = top > 0.62 ? tries.sort((a, b) => b.depth - a.depth).find(t => t.good > top - 0.2) : null;
   return best ? best.left : given;
 }
 

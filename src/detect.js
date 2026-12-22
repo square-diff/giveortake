@@ -302,7 +302,8 @@ export function sharpen(image, corners) {
 /**
  * Pull a click onto the corner or edge near it.
  * @param reach how far to look, in photo pixels
- * @returns [u, v, sd], or null when there is nothing there to hold on to
+ * @returns [u, v, sd] on a corner, [u, v, sd, angle] on an edge, where sd holds only in the direction
+ *          of `angle`, square to the edge, or null when there is nothing there to hold on to
  */
 export function snap(image, u, v, reach) {
   const rough = pull(image, u, v, reach);
@@ -310,12 +311,12 @@ export function snap(image, u, v, reach) {
   // Several edges in view can average out to a spot on none of them. Look again more closely: if
   // that lands elsewhere, there is no one place meant here.
   const fine = pull(image, rough[0], rough[1], reach / 2), moved = fine ? Math.hypot(fine[0] - rough[0], fine[1] - rough[1]) : Infinity;
-  return moved < 1.5 ? [fine[0], fine[1], Math.max(fine[2], moved)] : null;
+  return moved < 1.5 ? [fine[0], fine[1], Math.max(fine[2], moved), ...fine.slice(3)] : null;
 }
 
 function pull(image, u, v, reach) {
   const { width: w, height: h } = image, r = Math.max(3, reach);
-  let x = u, y = v, kind = 0, sd = 0;
+  let x = u, y = v, square = [], sd = 0;
   const step = Math.max(1, r / 12);
   for (let round = 0; round < 8; round++) {
     let xx = 0, xy = 0, yy = 0, bx = 0, by = 0;
@@ -340,15 +341,15 @@ function pull(image, u, v, reach) {
     let mx, my;
     if (little > 0.12 * big) { // gradients in two directions: a corner
       const det = xx * yy - xy * xy;
-      mx = (yy * bx - xy * by) / det; my = (xx * by - xy * bx) / det; kind = 2;
+      mx = (yy * bx - xy * by) / det; my = (xx * by - xy * bx) / det; square = [];
     } else { // one direction: move square onto the edge, and not along it
       const t = Math.atan2(2 * xy, xx - yy) / 2, ex = Math.cos(t), ey = Math.sin(t), s = (ex * bx + ey * by) / big;
-      mx = s * ex; my = s * ey; kind = 1;
+      mx = s * ex; my = s * ey; square = [t];
     }
     x += mx; y += my;
     if (Math.hypot(x - u, y - v) > 0.7 * r) return null;
     if (Math.hypot(mx, my) < 0.02) break;
   }
-  sd = kind === 2 ? 0.5 : 0.7;
-  return [x, y, Math.max(sd, 0.06 * r)];
+  sd = square.length ? 0.7 : 0.5;
+  return [x, y, Math.max(sd, 0.06 * r), ...square];
 }
