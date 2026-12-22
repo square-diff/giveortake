@@ -52,7 +52,7 @@ export const KINDS = {
   circle: { least: 3, most: 3, gives: [['across', 1]], one: true, of: p => [acrossCircle(p)] },
   angle: { least: 3, most: 3, gives: [['angle', 'deg']], of: ([a, b, c]) => [Math.abs(Math.atan2((a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]), (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]))) * 180 / Math.PI] },
   height: { least: 2, most: 2, gives: [['height', 1]], one: true, stands: true, of: () => [] },
-  box: { least: 4, most: 4, gives: [['long', 1], ['wide', 1], ['high', 1], ['volume', 3]], stands: true, of: ([a, b, c]) => [apart(a, b), apart(b, c)] },
+  box: { least: 4, most: 4, gives: [['long', 1], ['wide', 1], ['high', 1], ['volume', 3]], stands: true, of: ([a, b, c]) => [apart(a, b), apart(b, c)].sort((p, q) => q - p) },
 };
 
 /** The numbers for one item seen through `view`, in mm, or null if they cannot be worked out. */
@@ -82,9 +82,13 @@ export function measure(camera, item) {
   // Seen from an angle, the near side of a thick thing shows below its top edge, and it is easy to
   // take the bottom edge for the top one there. The share is what bench/trace.mjs finds for thick things.
   const spots = outline ? item.rings[0] : item.points, look = camera.view.ray(...[0, 1].map(k => spots.reduce((s, p) => s + p[k], 0) / spots.length));
-  const side = outline || item.kind === 'circle' ? (outline ? 0.45 : 0.3) * (item.up || 0) * Math.min(5, Math.hypot(look[0], look[1]) / Math.abs(look[2])) : 0;
+  // Until it is said how thick a traced thing is, anything up to about 3 mm is allowed for.
+  const unsaid = outline && !item.up && !item.told, up = unsaid ? 3 : item.up || 0, nearer = unsaid ? 0.5 * up / Math.abs(camera.view.eye[2]) : 0;
+  // A side or shadow only a few pixels wide cannot be told from the thing itself, however it is seen.
+  const smear = outline ? 0.5 * Math.min(0.75 * up, 4 * item.grain) : 0;
+  const side = outline || item.kind === 'circle' ? Math.hypot(smear, (outline ? 0.45 : 0.3) * up * Math.min(5, Math.hypot(look[0], look[1]) / Math.abs(look[2]))) : 0;
   m.from.side = side * side;
-  m.sds = m.sds.map((s, k) => Math.hypot(s, FLOOR * powers[k] * m.values[k], powers[k] === 1 ? side : side * (m.values[0] + m.values[1])));
+  m.sds = m.sds.map((s, k) => Math.hypot(s, (FLOOR + nearer) * powers[k] * m.values[k], powers[k] === 1 ? side : side * (m.values[0] + m.values[1])));
   return m;
 }
 
@@ -121,10 +125,17 @@ export function calibrateWith(corners, ref, size, focal35, items) {
     const sd = Math.hypot(Math.sqrt(m.from.points), 0.5, 0.001 * i.known);
     // A length far outside what the reference allows is a slip in one or the other. Bending the
     // camera to suit it would spoil every other size.
-    if (Math.abs(m.values[0] - i.known) > 4 * Math.hypot(m.sds[0], sd)) { odd.push(i.id); return []; }
-    return [{ value: i.known, sd, measure: view => numbers(view, i, i.points) }];
-  });
-  return { ...(known.length && calibrate(corners, ref, size, { focal35, known }) || plain), odd };
+    const far = Math.abs(m.values[0] - i.known) / Math.hypot(m.sds[0], sd);
+    if (far > 2.5) { odd.push(i.id); return []; }
+    return [{ id: i.id, far, value: i.known, sd, measure: view => numbers(view, i, i.points) }];
+  }).sort((a, b) => a.far - b.far);
+  // If the corners fit until these are added, it is these that are wrong, the furthest out first.
+  while (known.length) {
+    const all = calibrate(corners, ref, size, { focal35, known });
+    if (all && (all.misfit < 1.5 || all.misfit < 1.2 * plain.misfit)) return { ...all, odd };
+    odd.push(known.pop().id);
+  }
+  return { ...plain, odd };
 }
 
 export const UNITS = {
@@ -145,10 +156,11 @@ export function say(value, sd, power, unit) {
 /** What would do most to shrink the ±, in a sentence, or '' if it is already small. */
 export function advice(result, item) {
   const { values: [v], sds: [sd], from } = result, all = from.points + from.size + from.camera + from.side;
+  if (item.kind === 'outline' && !item.up && !item.told) return 'Say how thick it is, or 0 if it is only printed or drawn. Until then the ± allows for up to about 3 mm.';
   if (!(all > 0) || (item.kind !== 'angle' && 2 * sd < 0.008 * v)) return '';
   const [cause] = Object.entries(from).sort((a, b) => b[1] - a[1])[0];
   if (cause === 'points') return item.kind === 'outline' ? 'Most of the ± is the edge itself. A closer photo would sharpen it.' : 'Most of the ± is where the ends were put. Zoom in and place them again.';
   if (cause === 'size') return 'Most of the ± is the reference itself, which can vary a little. Measure yours with a ruler and type in its real size.';
-  if (cause === 'side') return 'Most of the ± is its own thickness, seen from the side. A photo from straight above would do better.';
+  if (cause === 'side') return 'Most of the ± is its side and shadow, which can pass for part of it. A closer photo from straight above, in soft light, would do better.';
   return 'Most of the ± is distance from the reference. Put it closer to this, use a bigger one, or tell the page one length you already know.';
 }

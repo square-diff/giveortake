@@ -37,7 +37,7 @@ if (isMainThread) {
       if (x < -20 && y < -5 || spots.some(q => Math.hypot(q[0] - x, q[1] - y) < 1.35 * across)) continue;
       put(x, y, r.between(0, 6.28), k);
       const a = r.between(0, 6.28), u = x + 24.4 * k * Math.cos(a), v = y + 24.4 * k * Math.sin(a);
-      if (name === 'coin' && things.length > 1 && r() < 0.5 && !(u < -20 && v < -5) && !spots.slice(0, -1).some(q => Math.hypot(q[0] - u, q[1] - v) < 1.35 * across)) { put(u, v, 0, k); things.at(-1).pair = things.at(-2).pair = true; }
+      if ((name === 'coin' || name === 'washer') && things.length > 1 && r() < 0.5 && !(u < -20 && v < -5) && !spots.slice(0, -1).some(q => Math.hypot(q[0] - u, q[1] - v) < 1.35 * across)) { put(u, v, 0, k); things.at(-1).pair = things.at(-2).pair = true; }
     }
     const decoys = [0, 1].map(k => ({ up, colour: [[180, 60, 170], [110, 170, 40]][k], rings: [oval(9, 7).map(([a, b]) => [-60 + 60 * k + a, 98 + b])] }));
     const image = render({ camera, surface, seed, sheets: [card], things: [...things, ...decoys], over: 1, grain: r.between(1, 3.5), blur: r.between(0.6, 1), jpeg: r.between(80, 95) });

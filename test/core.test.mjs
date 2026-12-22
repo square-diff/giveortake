@@ -216,6 +216,13 @@ test('things like the first are found, a pair that touch are told apart, and oth
   }
 });
 
+test('two washers that touch are told apart', () => {
+  const ring = (x, y, r) => Array.from({ length: 50 }, (_, i) => [x + r * Math.cos(i * Math.PI / 25), y + r * Math.sin(i * Math.PI / 25)]), washer = (x, y) => ({ rings: [ring(x, y, 11), ring(x, y, 5)], up: 1, colour: [90, 60, 40] }), view = { width: 1000, height: 750 };
+  const camera = lookAt({ at: [40, 30], far: 330, tilt: 12, focal: 900, size: view }), image = render({ camera, surface: 'pale', over: 1, things: [washer(60, -10), washer(60, 60), washer(82.3, 60)] }), corners = [[-60, -40], [-50, -40], [-50, -34], [-60, -34]].map(p => camera.toPhoto(...p));
+  const first = trace(image, camera, [45, -25, 75, 5], { up: 1 }); assert.equal(first.rings.length, 2);
+  assert.equal(alike(image, camera, { ...first, up: 1 }, [], corners).spots.length, 2);
+});
+
 test('the visible side and the shadow of a thick thing are left out of its outline', () => {
   const view = { width: 1000, height: 750 }, camera = lookAt({ at: [0, 0], far: 330, tilt: 25, focal: 900, size: view }), up = 10, rings = [[[-35, -20], [35, -20], [35, 20], [-35, 20]]];
   const image = render({ camera, surface: 'pale', over: 1, things: [{ rings, up, colour: [200, 60, 50] }] }), got = trace(image, camera, [-50, -35, 55, 40], { up }), [long, wide] = tightBox(got.rings[0].map(p => camera.toSurface(...p, up)));
@@ -245,4 +252,20 @@ test('a print is a sound PDF at true size, on as few sheets as will do', () => {
     for (const [, n, body] of file.matchAll(/\/Length (\d+) >>\nstream\n([^]*?)\nendstream/g)) assert.equal(body.length, +n);
     near(+file.match(/^([\d.]+) 0 0 -/m)[1], 72 / 25.4, 0.001, 'points to the millimetre');
   }
+});
+
+test('a length that would only fit by spoiling the corners is left out, near misses too', () => {
+  const c = lookAt({ at: [60, 40], far: 500, tilt: 30, focal, size }), ends = [[-150, 100], [300, 100]].map(p => [...c.toPhoto(...p), 0.5]);
+  for (const [known, left] of [[380, true], [400, true], [500, true], [520, true], [450, false], [452, false]]) {
+    const got = calibrateWith(seen(c, REFERENCES.card), REFERENCES.card, size, 0, [{ id: 5, kind: 'length', points: ends, known }]);
+    if (left) assert.deepEqual(got.odd, [5], `${known}`); else assert.deepEqual(got.odd, [], `${known}`);
+    assert.ok(got.misfit < 1.5, `${known} misfit ${got.misfit}`);
+  }
+});
+
+test('a box is longest first, and a traced thing of unsaid thickness is less sure', () => {
+  const c = lookAt({ at: [60, 40], far: 500, tilt: 45, focal, size }), camera = calibrate(seen(c, REFERENCES.card), REFERENCES.card, size, {}), px = (x, y, up = 0) => [...c.toPhoto(x, y, up), 0.5];
+  const { values } = measure(camera, { kind: 'box', points: [px(20, 130), px(60, 130), px(60, 60), px(60, 130, 30)] }); near(values[0], 70, 2, 'long'); near(values[1], 40, 2, 'wide'); near(values[2], 30, 2, 'high');
+  const ring = Array.from({ length: 60 }, (_, i) => c.toPhoto(60 + 20 * Math.cos(i * Math.PI / 30), 100 + 20 * Math.sin(i * Math.PI / 30))), of = more => measure(camera, { kind: 'outline', rings: [ring], grain: 0.4, up: 0, ...more }).sds[0];
+  assert.ok(of({}) > 2 * of({ told: true }));
 });

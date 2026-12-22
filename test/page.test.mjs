@@ -145,6 +145,8 @@ page('work done while a slow job runs is not lost or crossed', {}, async p => {
   await p.run('void retrace(chosen, () => ({ up: 9 })); travel(past, future); setTool("length")');
   await p.click(...await p.point(10, 70)); await p.click(...await p.point(110, 70)); await p.until('!busy && !waiting.size');
   assert.equal(await p.run('state.items.length'), 1); assert.equal(await p.run('state.items[0].up'), 0);
+  // A box that cuts through the thing says so.
+  await p.run('setTool("outline")'); await p.drag(await p.point(30, 60), await p.point(80, 128)); await p.until('!busy && !waiting.size && state.items.length === 2'); assert.match(await p.run('$("hint").textContent'), /edge of your box/); await p.run('travel(past, future)');
   // Two corrections in quick succession both count.
   await p.run('setTool("outline")'); await p.drag(await p.point(8, 60), await p.point(112, 128)); await p.until('item(chosen)?.kind === "outline"');
   await p.run('for (const m of [[1, 1, 0], [2, 2, 0]]) void retrace(chosen, now => ({ marks: [...now.marks, m] }))'); await p.until('item(chosen).marks.length === 2');

@@ -49,7 +49,7 @@ let ids = 0; // never used twice, even after Undo, so that a slow trace cannot l
 const freeze = () => ({ ...state, corners: state.corners, items: state.items.map(i => ({ ...i })) });
 function change(edit) {
   past.push(freeze()); if (past.length > 200) past.shift();
-  future = []; unsaved = true;
+  future = []; unsaved = true; message = '';
   edit(); refresh();
 }
 function travel(from, to) {
@@ -130,7 +130,7 @@ function tidyState(s) {
   let room = 150000; // outline points in all, so that no file can bring the page to a stop
   const items = s.items.slice(0, 1000).flatMap(i => {
     if (!i || typeof i !== 'object') return [];
-    const base = { id: ++ids, kind: i.kind, name: plain(i.name ?? ''), up: num(i.up, 0, 1e6) ? i.up : 0, known: num(i.known, 0, 1e7) ? i.known : 0, room: num(i.room, 0, 1e5) ? i.room : 0 };
+    const base = { id: ++ids, kind: i.kind, name: plain(i.name ?? ''), up: num(i.up, 0, 1e6) ? i.up : 0, told: !!i.told, known: num(i.known, 0, 1e7) ? i.known : 0, room: num(i.room, 0, 1e5) ? i.room : 0 };
     if (i.kind === 'outline') {
       const spot = p => Array.isArray(p) && num(p[0], -1e5, 1e5) && num(p[1], -1e5, 1e5), spots = l => Array.isArray(l) ? l.slice(0, 200).filter(spot) : [];
       if (!Array.isArray(i.rings) || !i.rings.length || !i.rings.every(r => Array.isArray(r) && r.length > 7 && r.length < 2000 && (room -= r.length) > 0 && r.every(spot)) || spots(i.box).length !== 2 || !num(i.grain, 1e-6, 1e5)) return [];
@@ -216,7 +216,7 @@ function overlay(c, T, k, live) {
     c.setLineDash([]); c.strokeStyle = 'rgba(24,23,18,.75)'; c.lineWidth = (width + 2) * k; if (!dash.length) c.stroke();
     c.setLineDash(dash.map(v => v * k)); c.strokeStyle = colour; c.lineWidth = width * k; c.stroke(); c.setLineDash([]);
   };
-  const taken = [];
+  const taken = [], tags = [];
   const small = live && wide < 500, W = live ? wide : c.canvas.width, H = live ? tall : c.canvas.height;
   const tag = (p, text, on, down = 0) => {
     if (!p) return;
@@ -229,10 +229,17 @@ function overlay(c, T, k, live) {
     const tries = [0, 1, -1, 2, -2, 3, -3, 4, -4].flatMap(n => [0, 1, -1].map(m => [hold(ax + m * (w / 2 + 12 * k), w / 2, W), hold(ay + n * (h + 3 * k), h / 2, H)])).sort((a, b) => Math.hypot(a[0] - ax, a[1] - ay) - Math.hypot(b[0] - ax, b[1] - ay));
     const [x, y] = tries.find(clear) ?? tries[0];
     taken.push([x, y, w, h]);
-    if (Math.hypot(x - ax, y - ay) > h) { c.strokeStyle = DARK; c.lineWidth = 1.5 * k; c.beginPath(); c.moveTo(ax, ay); c.lineTo(x, y); c.stroke(); }
-    c.fillStyle = on ? RED : TAPE; c.strokeStyle = DARK; c.lineWidth = 1.5 * k;
-    c.beginPath(); c.roundRect ? c.roundRect(x - w / 2, y - h / 2, w, h, 4 * k) : c.rect(x - w / 2, y - h / 2, w, h); c.fill(); c.stroke();
-    c.fillStyle = on ? '#fff' : DARK; c.fillText(text, x, y + 0.5 * k);
+    tags.push({ x, y, ax, ay, w, h, text, on });
+  };
+  /** The labels go on last, over every line, and over the pointers from those that stepped aside. */
+  const stick = () => {
+    c.strokeStyle = DARK; c.lineWidth = 1.5 * k;
+    for (const { x, y, ax, ay, h } of tags) if (Math.hypot(x - ax, y - ay) > h) { c.beginPath(); c.moveTo(ax, ay); c.lineTo(x, y); c.stroke(); }
+    for (const { x, y, w, h, text, on } of tags) {
+      c.fillStyle = on ? RED : TAPE; c.strokeStyle = DARK; c.lineWidth = 1.5 * k;
+      c.beginPath(); c.roundRect ? c.roundRect(x - w / 2, y - h / 2, w, h, 4 * k) : c.rect(x - w / 2, y - h / 2, w, h); c.fill(); c.stroke();
+      c.fillStyle = on ? '#fff' : DARK; c.fillText(text, x, y + 0.5 * k);
+    }
   };
   const knob = (p, on) => { const [x, y] = T(p); c.beginPath(); c.arc(x, y, 6 * k, 0, 7); c.fillStyle = on ? RED : '#fff'; c.fill(); c.lineWidth = 2 * k; c.strokeStyle = DARK; c.stroke(); };
   const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -285,7 +292,7 @@ function overlay(c, T, k, live) {
         const f = [a[0] + e[0] - b[0], a[1] + e[1] - b[1]], h = up + r.values[2], lo = [a, b, e, f].map(q => V.toPhoto(...q, up)), hi = [a, b, e, f].map(q => V.toPhoto(...q, h));
         line([lo[2], lo[3], lo[0]], { ...style, dash: [5, 6], width: 1.5 }); line([lo[3], hi[3]], { ...style, dash: [5, 6], width: 1.5 });
         line(hi, { ...style, close: true, fill: 'rgba(255,207,26,.16)' }); line([lo[0], lo[1], lo[2]], style); [0, 1, 2].forEach(n => line([lo[n], hi[n]], style));
-        if (lo[0] && lo[1] && lo[2] && hi[1]) { tag(mid(lo[0], lo[1]), `Long ${value(0)}`, on); tag(mid(lo[1], lo[2]), `Wide ${value(1)}`, on); tag(mid(lo[1], hi[1]), `High ${value(2)}`, on); }
+        if (lo[0] && lo[1] && lo[2] && hi[1]) { const q = +(Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.hypot(e[0] - b[0], e[1] - b[1])), word = ['Long', 'Wide']; tag(mid(lo[0], lo[1]), `${word[q]} ${value(q)}`, on); tag(mid(lo[1], lo[2]), `${word[1 - q]} ${value(1 - q)}`, on); tag(mid(lo[1], hi[1]), `High ${value(2)}`, on); }
       }
     }
     if (i.kind === 'outline') {
@@ -299,6 +306,7 @@ function overlay(c, T, k, live) {
   };
   for (const i of state.items) if (i.id !== chosen || !live) shape(i, false);
   if (live && item(chosen)) shape(item(chosen), true);
+  stick();
   if (!live) return;
   if (points.length) { line([...points, ...(aim ? [aim] : [])], { dash: [6, 5] }); points.forEach(p => knob(p)); }
   if (held?.fresh && aim) knob(aim, true);
@@ -398,8 +406,10 @@ async function newOutline(box) {
   const mine = photo, found = await slowly('Finding the outline…', () => traceBox({ box }));
   if (photo !== mine) return;
   if (!found) { controls(); return say_('Nothing in that box stands out from what it is lying on. Try a tighter box, or a plainer background.', true); }
-  change(() => { const id = ++ids; state.items.push({ id, kind: 'outline', name: `Outline ${last('Outline') + 1}`, ...found, box, marks: [], up: 0, known: 0, room: 0 }); chosen = id; });
-  say_('Traced. Now type how thick it is, or it will come out a little too big.');
+  change(() => { const id = ++ids; state.items.push({ id, kind: 'outline', name: `Outline ${last('Outline') + 1}`, ...found, box, marks: [], up: 0, told: false, known: 0, room: 0 }); chosen = id; });
+  const { V, box: b } = boxOn(box), close = 0.012 * Math.max(b[2] - b[0], b[3] - b[1]), ring = found.rings[0], cut = ring.filter(q => { const s = V.toSurface(q[0], q[1]); return !s || Math.min(s[0] - b[0], s[1] - b[1], b[2] - s[0], b[3] - s[1]) < close; }).length > 0.02 * ring.length;
+  if (cut) say_('It runs right to the edge of your box, so part of it may be cut off. If so, press Undo and drag a bigger box.', true);
+  else say_('Traced. Now type how thick it is, or it will come out a little too big.');
 }
 /** Trace again with something changed. One at a time, so that each starts from what the last one left. */
 let line = Promise.resolve();
@@ -411,6 +421,7 @@ async function redo(id, edit) {
   if (photo !== mine || item(id)?.rings !== was) return controls();
   if (!found) { controls(); return say_('That left nothing to trace, so the outline is unchanged.', true); }
   change(() => Object.assign(item(id), next, found));
+  if (results.get(id)) say_(`${item(id).name}: ${sizes(results.get(id), 2).text}.`);
 }
 
 /** Trace everything else in the photo that looks like this one. */
@@ -418,27 +429,28 @@ let halt = false;
 async function findOthers(id) {
   const i = { ...item(id) }, mine = photo, on = boxOn(i.box, i.up), v = camera.view, got = [], round = r => r.reduce((s, p) => [s[0] + p[0] / r.length, s[1] + p[1] / r.length], [0, 0]);
   const has = (ring, [x, y]) => ring.reduce((on, a, n) => { const b = ring[(n + 1) % ring.length]; return a[1] > y !== b[1] > y && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] ? !on : on; }, false);
-  halt = false;
+  halt = false; $('stop').hidden = false;
   const clumps = await slowly('Looking for others like it…', async () => {
     const small = Math.max(refSize().w, refSize().h) < 160, taken = [...state.items.flatMap(q => q.rings ? [q.rings[0]] : []), ...(small ? [state.corners] : [])]; // things may lie on a sheet, but not on a card
     const { spots, clumps } = await ask('alike', v.p, v.size, on.turn, { rings: i.rings, up: i.up }, taken, state.corners);
     const flat = p => on.V.toPhoto(p[0], p[1], i.up);
     for (const [n, s] of spots.slice(0, 200).entries()) {
       if (halt || photo !== mine) break;
-      say_(`Tracing ${n + 1} of ${spots.length}. Press Escape to stop.`);
+      say_(`Tracing ${n + 1} of ${spots.length}.`);
       const shape = { mine: s.mine && flat(s.mine), others: s.mine ? s.others.map(flat) : [] }, found = await ask('trace', v.p, v.size, on.turn, s.box, { up: i.up, mine: s.mine, others: s.others });
       if (found && !got.some(g => has(g.rings[0], round(found.rings[0])))) got.push({ ...shape, ...found, box: around(found.rings[0], i.up) });
     }
     return clumps;
   });
+  $('stop').hidden = true;
   if (photo !== mine || clumps === null || !item(id)) return controls();
   if (item(id).up !== i.up || item(id).rings !== i.rings) { controls(); return say_('The outline changed while looking, so nothing was added. Press Find others like it again.', true); }
-  const rest = clumps ? ` ${clumps === 1 ? 'One pile was' : `${clumps} piles were`} too tangled to tell apart.` : '';
+  const rest = clumps ? ` ${clumps === 1 ? 'One pile was' : `${clumps} piles were`} too tangled to tell apart, so drag a box round each thing in it.` : '';
   if (!got.length) { controls(); return say_(`Nothing else like it was found.${rest}`); }
   const stem = i.name.replace(/\s*\d+$/, '') || 'Outline';
   change(() => {
     let n = Math.max(1, last(stem));
-    for (const g of got) state.items.push({ id: ++ids, kind: 'outline', name: `${stem} ${++n}`, marks: [], up: i.up, known: 0, room: i.room, ...g });
+    for (const g of got) state.items.push({ id: ++ids, kind: 'outline', name: `${stem} ${++n}`, marks: [], up: i.up, told: i.told, known: 0, room: i.room, ...g });
   });
   say_(`Found ${got.length} more.${rest} Delete any that do not belong.`);
 }
@@ -617,11 +629,11 @@ function controls() {
   for (const b of $('tools').children) { b.setAttribute('aria-pressed', b.dataset.tool === tool); b.disabled = !state?.corners; }
   $('undo').disabled = !past.length && !points.length; $('redo').disabled = !future.length;
   $('done').hidden = !(tool === 'area' && points.length >= 3);
-  $('next').hidden = $('wrong').hidden = !guesses.length; if (checked || busy || points.length || state?.items.length) $('wrong').hidden = true;
+  $('next').hidden = $('wrong').hidden = !(state?.guess >= 0); if (checked || busy || points.length || state?.items.length) $('wrong').hidden = true;
   $('picture').disabled = !camera; $('table').disabled = ![...results.values()].some(Boolean);
   $('ref').disabled = !state?.corners; $('custom').hidden = state?.ref !== 'other';
   if (state) { $('ref').value = state.ref; for (const id of ['refw', 'refh']) if (document.activeElement !== $(id)) $(id).value = inUnit(state[id]); $('refunit').textContent = UNITS[unit].name; }
-  if (!busy && !messageBad) $('hint').textContent = mark ? (mark.keep ? 'Press a place that should be part of it.' : 'Press a place that should not be part of it.') : message || (state?.unsure ? NO_REF : !checked && trusted() && tool === 'move' ? `Sizes come from the yellow frame, taken as ${refName()}. Is that right?` : TOOLS[tool][Math.min(TOOLS[tool].length - 1, 2 + points.length)]);
+  if (!busy && !messageBad) $('hint').textContent = mark ? (mark.keep ? 'Press a place that should be part of it.' : 'Press a place that should not be part of it.') : message || (state?.unsure ? NO_REF : !checked && trusted() && tool === 'move' ? `Sizes come from the yellow frame, taken as ${refName()}. If that is right, pick a tool.` : TOOLS[tool][Math.min(TOOLS[tool].length - 1, 2 + points.length)]);
   if (!busy) { message = ''; messageBad = false; }
   lock();
   const fit = $('fit'); fit.className = '';
@@ -684,13 +696,13 @@ function list() {
     };
     const u = UNITS[unit], round = inUnit, shape = both || i.kind === 'area';
     field('Name', i.name, v => change(() => { item(i.id).name = v || i.name; }), true);
-    field(both ? `How thick it is, ${u.name}` : `Raised above the surface, ${u.name}`, round(i.up), v => both ? retrace(i.id, () => ({ up: v * u.mm })) : change(() => { item(i.id).up = v * u.mm; }));
+    field(both ? `How thick it is, ${u.name}` : `Raised above the surface, ${u.name}`, round(i.up) || (i.told ? '0' : ''), v => both ? retrace(i.id, () => ({ up: v * u.mm, told: true })) : change(() => { item(i.id).up = v * u.mm; }));
     if (KINDS[i.kind]?.one) field(`Known true size, ${u.name}`, round(i.known), v => change(() => { item(i.id).known = v * u.mm; }));
     if (shape && camera) field(`Room to leave round it when cut, ${u.name}`, round(i.room), v => change(() => { item(i.id).room = Math.min(v * u.mm, 1e4); }));
     const waits = (b, keep) => { b.dataset.waits = ''; b.dataset.keep = keep; return b; };
     if (both && r) {
       const others = waits(el('button', { textContent: 'Find others like it', onclick: () => findOthers(i.id) }), 'others');
-      const toggle = (keep, text) => { const b = el('button', { textContent: text, onclick: () => { mark = mark?.keep === keep ? null : { id: i.id, keep }; tool = 'move'; refresh(); if (mark) $('work').scrollIntoView({ block: 'nearest' }); } }); b.setAttribute('aria-pressed', mark?.keep === keep); return waits(b, `mark${keep}`); };
+      const toggle = (keep, text) => { const b = el('button', { textContent: text, onclick: () => { mark = mark?.keep === keep ? null : { id: i.id, keep }; tool = 'move'; refresh(); if (mark) $('stage').scrollIntoView({ block: 'nearest' }); } }); b.setAttribute('aria-pressed', mark?.keep === keep); return waits(b, `mark${keep}`); };
       more.append(el('div', { className: 'row' }, toggle(1, 'Add a missed bit'), toggle(0, 'Take a bit out'), others));
     }
     if (shape && r) {
@@ -781,7 +793,7 @@ $('unit').onchange = () => { const told = $('hint').textContent === sampleSaid; 
 $('ref').onchange = () => { change(() => { state.ref = $('ref').value; turnToFit(); }); if (state.ref === 'other' && !state.refw) $('refw').focus(); };
 for (const id of ['refw', 'refh']) $(id).onchange = () => { const v = parseFloat($(id).value) * UNITS[unit].mm; if (v >= 1 && v <= 1e5) change(() => { state[id] = v; turnToFit(); }); else controls(); };
 $('next').onclick = $('wrong').onclick = () => { checked = false; change(() => { const n = (state.guess ?? -1) + 1; n < guesses.length ? useGuess(n) : own(); }); };
-$('done').onclick = finishShape;
+$('done').onclick = finishShape; $('stop').onclick = () => { halt = true; };
 $('undo').onclick = () => travel(past, future); $('redo').onclick = () => travel(future, past);
 $('closer').onclick = () => { fitted = false; zoomBy(1.5); }; $('further').onclick = () => { fitted = false; zoomBy(1 / 1.5); }; $('whole').onclick = () => { fitted = true; whole(); draw(); };
 $('grid').onchange = draw; $('picture').onclick = savePicture; $('table').onclick = saveTable;

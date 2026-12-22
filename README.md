@@ -25,14 +25,14 @@ It is one web page. Nothing is installed, no AI model is used, and the photo nev
 
 **Find others like it** traces everything else in the photo that looks like the one you traced, then counts and sizes them.
 
-If you already know one length in the photo, type it in and everything else gets sharper. If it does not fit, the page says so and leaves it out.
+If you already know one length in the photo, type it in and the other sizes get sharper. If it is too far from what the card says, the page tells you and leaves it out.
 
 ### Take it further
 
 - **SVG** and **DXF** for laser cutters, CNC and drawing programs, made of real lines and arcs, not hundreds of points
 - **STL** for 3-D printing, as thick as you say
 - **Full-size print**, a PDF at true size, spread over several sheets when it needs to be
-- **Room to leave** all round, for drawer inserts, cases and cut-outs
+- **Room to leave** all round, the same distance everywhere, for drawer inserts, cases and cut-outs
 - **Save table** for a spreadsheet, with every size and its ±
 - **Save picture**, a normal PNG that opens here again with everything still editable
 
@@ -40,7 +40,7 @@ If you already know one length in the photo, type it in and everything else gets
 
 The real size should be inside it about 95 times in 100. It counts how sharply the card was seen, where you placed the ends, what the lens may be doing, and how much cards and paper vary in size.
 
-It cannot know that a sheet is curled, or that a thing stands above the surface when you did not say so.
+It cannot know that a sheet is curled, or that a thing stands above the surface when you did not say so. For a traced thing, say how thick it is: until then the ± only allows for about 3 mm.
 
 ## How well it works
 
@@ -51,11 +51,13 @@ It cannot know that a sheet is curled, or that a thing stands above the surface 
 | Lengths | 0.3% | 98% |
 | Areas | 0.6% | 98% |
 | Heights, camera leaning 20° or more | 0.5% | 99% |
+| Traced things up to 4 mm thick, thickness given | see below | 97% |
+| Traced things 3 to 15 mm thick, thickness given | see below | 98% |
 
-- **Finding the card or paper:** the first guess was right in 222 of 228 photos.
+- **Finding the card or paper:** the first guess was right in 222 of 228 photos. Next to pictures, switches and other rectangles on a wall it was right in only 8 of 12, so look at the yellow frame. **Not that one** tries the next.
 - **Tracing thin things:** 42 of 45 came out within 1 mm in length and width.
 - **Tracing things 3 to 15 mm thick from a slant:** 68 of 90 within 1 mm. The visible side and the shadow are left out when they can be told apart from the top. Shoot from straight above and this goes away.
-- **Finding others:** 475 of 492 found, with 2 wrong ones. Touching round things are split; other shapes that touch are not.
+- **Finding others:** 474 of 493 found, with 2 wrong ones. Round things that touch are told apart (110 of 118), other shapes that touch are not.
 
 Run `npm run bench` for the full tables. It takes several minutes.
 

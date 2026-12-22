@@ -58,6 +58,21 @@ export function alike(image, view, { rings, up = 0 }, taken, reference) {
     for (let i = W * (H - 1) - 1; i >= 0; i--) if (far[i]) far[i] = Math.min(far[i], far[i + 1] + 1, far[i + W] + 1, far[i + W + 1] + Math.SQRT2, far[i + W - 1] + Math.SQRT2);
     return { far, W, H, at: i => [i % W + a - 1, (i / W | 0) + b - 1] };
   };
+  // Holes would look like edges, so they are filled first, but not the gaps between things that touch, which are smaller.
+  const hole = 0.5 * Math.max(0, ...whole.slice(1).map(r => Math.abs(ringArea(r)))) / cell / cell;
+  const plugged = cells => {
+    if (!hole) return cells;
+    const own = new Set(cells), met = new Set(), out = [...cells], xs = cells.reduce(([a, b], i) => [Math.min(a, i % w), Math.max(b, i % w)], [w, 0]), top = cells.reduce((a, i) => Math.min(a, i / w | 0), h), end = cells.reduce((a, i) => Math.max(a, i / w | 0), 0);
+    for (const start of cells) {
+      const from = start + 1;
+      if (own.has(from) || met.has(from)) continue;
+      const gap = [from]; met.add(from);
+      let shut = true;
+      for (let k = 0; k < gap.length; k++) { const i = gap[k], x = i % w, y = i / w | 0; if (x <= xs[0] || x >= xs[1] || y <= top || y >= end) { shut = false; continue; } for (const j of [i - 1, i + 1, i - w, i + w]) if (!own.has(j) && !met.has(j)) { met.add(j); gap.push(j); } }
+      if (shut && gap.length > hole) out.push(...gap);
+    }
+    return out;
+  };
   const filled = [];
   fill([own], i => filled.push(i));
   const deep = Math.max(...depthOf(filled).far), place = ([x, y]) => [x0 + (x + 0.5) * cell, y0 + (y + 0.5) * cell];
@@ -77,9 +92,9 @@ export function alike(image, view, { rings, up = 0 }, taken, reference) {
     if (around > 0.6 * refSize && around < 1.6 * refSize && band.filter(s => inside(ref, ...s)).length > band.length / 2) continue; // it is the card itself
     const box = [Math.min(...band.map(s => s[0])), Math.min(...band.map(s => s[1])), Math.max(...band.map(s => s[0])), Math.max(...band.map(s => s[1]))];
     // Several touching: the places furthest from any edge are their middles, if it narrows between
-    // them. Only sound for rounded things without holes.
-    if (area > 1.3 * size && long < 1.7 * wide && whole.length === 1) {
-      const { far, W, at } = depthOf(cells), tops = [];
+    // them. Only sound for rounded things.
+    if (area > 1.3 * size && long < 1.7 * wide && Math.abs(ringArea(own)) > 0.93 * Math.abs(ringArea(hull(own)))) {
+      const { far, W, at } = depthOf(plugged(cells)), tops = [];
       for (const i of [...far.keys()].filter(i => far[i] > 0.7 * deep).sort((a, b) => far[b] - far[a])) {
         const x = i % W, y = i / W | 0;
         if (tops.every(([u, v]) => Math.hypot(u - x, v - y) > 1.1 * deep && far[(v + y >> 1) * W + (u + x >> 1)] < 0.8 * far[i])) tops.push([x, y]);
