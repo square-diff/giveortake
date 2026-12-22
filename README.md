@@ -2,6 +2,8 @@
 
 Measure anything in a photo.
 
+**[Try it](https://square-diff.github.io/giveortake/)**. It opens with a sample photo.
+
 Put a bank card or a sheet of paper beside the thing, take one photo, and open it here. The page finds the card, works out where the camera was, and turns the photo into something you can measure. Every size comes with a ± that says how far to trust it.
 
 ![A drawn test photo of a card, a parcel, a washer and a key, each with its size and ± written on it](docs/screenshot.jpg)
@@ -12,7 +14,7 @@ It is one web page. Nothing is installed, no AI model is used, and the photo nev
 
 1. Lay a bank card, a sheet of A4 or Letter, or anything flat with four square corners and a known size on the same surface as the thing. On a wall, tape it up.
 2. Take a photo with the normal lens, with all four corners in it. Do not crop it.
-3. Open `docs/index.html` in a browser, press **Use a photo**, and check that the yellow frame is on your card.
+3. Open the page, press **Use a photo**, and check that the yellow frame is on your card.
 4. Pick a tool. Points snap to corners and edges. Hold Alt to place one freely.
 
 | Tool | What you get |
