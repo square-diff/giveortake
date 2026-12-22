@@ -3,10 +3,10 @@ import { cut } from './cut.js';
 import { colourAt } from './detect.js';
 
 /** Colour with brightness turned down, so a soft shadow looks less like part of the thing. */
-const tone = (r, g, b) => { const l = 0.299 * r + 0.587 * g + 0.114 * b; return [0.7 * l, (r - l) * 1.3, (b - l) * 1.1]; };
+export const tone = (r, g, b) => { const l = 0.299 * r + 0.587 * g + 0.114 * b; return [0.7 * l, (r - l) * 1.3, (b - l) * 1.1]; };
 
 /** A handful of 3-D bell curves describing the colours in a set of pixels. */
-function mixture(px, set, K = 5) {
+export function mixture(px, set, K = 5, soft = 9) { // never narrower than the grain of the photo
   if (set.length < 40) K = 1;
   // Spread the starting centres out: each is the pixel furthest from those already picked.
   const pick = [set[set.length >> 1]], stride = Math.max(1, set.length >> 11);
@@ -30,14 +30,14 @@ function mixture(px, set, K = 5) {
     centres = parts.map(s => [s[1] / s[0], s[2] / s[0], s[3] / s[0]]);
   }
   return parts.map(s => {
-    const n = s[0], [mx, my, mz] = [s[1] / n, s[2] / n, s[3] / n], soft = 9; // never narrower than the photo's grain
+    const n = s[0], [mx, my, mz] = [s[1] / n, s[2] / n, s[3] / n];
     const a = s[4] / n - mx * mx + soft, b = s[5] / n - mx * my, c = s[6] / n - mx * mz, d = s[7] / n - my * my + soft, e = s[8] / n - my * mz, f = s[9] / n - mz * mz + soft;
     const A = d * f - e * e, B = c * e - b * f, C = b * e - c * d, det = a * A + b * B + c * C;
     return { mx, my, mz, k: n / set.length / Math.sqrt(det), q: [A / det, B / det, C / det, (a * f - c * c) / det, (b * c - a * e) / det, (a * d - b * b) / det] };
   });
 }
 
-const surprise = (parts, x, y, z) => {
+export const surprise = (parts, x, y, z) => {
   let p = 0;
   for (const { mx, my, mz, k, q } of parts) {
     const a = x - mx, b = y - my, c = z - mz;
@@ -46,23 +46,14 @@ const surprise = (parts, x, y, z) => {
   return -Math.log(p + 1e-12);
 };
 
-/** Closed loops around the marked pixels, in grid coordinates, sub-pixel along a softened mask. */
-export function loops(mask, w, h) {
-  const at = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? 0 : mask[y * w + x];
-  const W = w + 2, soft = new Float32Array(W * (h + 2));
-  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
-    let s = 0;
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += at(x + i, y + j) * (2 - Math.abs(i)) * (2 - Math.abs(j));
-    // The outermost ring must be empty or a loop could run off the edge and never close.
-    soft[(y + 1) * W + x + 1] = x < 0 || y < 0 || x >= w || y >= h ? 0 : s / 16;
-  }
-  const v = (x, y) => soft[(y + 1) * W + x + 1] - 0.5001;
+/** Closed loops where `v`, a height known at whole numbers from -1 to w and -1 to h, crosses zero. It must be below zero all round the edge. */
+export function contour(v, w, h) {
   const next = new Map();
   for (let y = -1; y < h; y++) for (let x = -1; x < w; x++) {
     const c = [v(x, y), v(x + 1, y), v(x + 1, y + 1), v(x, y + 1)], code = c.reduce((s, q, i) => s | (q > 0) << i, 0);
     if (!code || code === 15) continue;
     const cross = [[x, y, 0], [x + 1, y, 1], [x, y + 1, 0], [x, y, 1]]; // top, right, bottom, left sides
-    // Marked pixels stay on the left here, and on the right once the loop is reversed below. Where two loops touch, the average decides which way they join.
+    // The high side stays on the left here, and on the right once the loop is reversed below. Where two loops touch, the average decides which way they join.
     const joined = c[0] + c[1] + c[2] + c[3] > 0;
     const pairs = { 1: [[3, 0]], 2: [[0, 1]], 3: [[3, 1]], 4: [[1, 2]], 5: joined ? [[1, 0], [3, 2]] : [[3, 0], [1, 2]], 6: [[0, 2]], 7: [[3, 2]], 8: [[2, 3]], 9: [[2, 0]], 10: joined ? [[0, 3], [2, 1]] : [[0, 1], [2, 3]], 11: [[2, 1]], 12: [[1, 3]], 13: [[1, 0]], 14: [[0, 3]] }[code];
     for (const [a, b] of pairs) next.set(cross[a].join(), cross[b]);
@@ -76,6 +67,18 @@ export function loops(mask, w, h) {
     if (loop.length > 8) out.push(loop.reverse());
   }
   return out;
+}
+
+/** Closed loops around the marked pixels, in grid coordinates, sub-pixel along a softened mask. */
+export function loops(mask, w, h) {
+  const at = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? 0 : mask[y * w + x];
+  const W = w + 2, soft = new Float32Array(W * (h + 2));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += at(x + i, y + j) * (2 - Math.abs(i)) * (2 - Math.abs(j));
+    soft[(y + 1) * W + x + 1] = s / 16;
+  }
+  return contour((x, y) => soft[(y + 1) * W + x + 1] - 0.5001, w, h);
 }
 
 export const ringArea = r => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - p[1] * q[0]; }, 0) / 2;
@@ -129,14 +132,77 @@ function settle(loop, colour, reach) {
 }
 
 /**
+ * A thick thing seen at a slant shows its near side below its top face, and most things throw a
+ * shadow. Both are easily taken for part of the thing, and both are its top face smeared along a
+ * line: `drop`, from its top edge to the foot below, and then the way the light falls. Undo a
+ * smear where the picture has an edge along the line that leaves; otherwise leave the mask alone.
+ * @param drop   [dx, dy, k] in cells for the middle of the grid, shrinking by k for each cell towards
+ *               the camera's own foot; [0, 0, 0] if its thickness is not known
+ * @param shaded whether a colour could be the bare surface in shadow
+ */
+function topOnly(given, w, h, px, [dx, dy, shrink], shaded) {
+  const at = (x, y) => { const i = Math.round(x), j = Math.round(y); return i < 0 || j < 0 || i >= w || j >= h ? -1 : j * w + i; };
+  // Between a bright top and a dark side runs a line of in-between colour that can pass for the surface. Close such cracks.
+  const swell = (m, to) => { const out = m.slice(); for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (m[i] !== to && (m[i - 1] === to || m[i + 1] === to || m[i - w] === to || m[i + w] === to)) out[i] = to; } return out; };
+  const mask = swell(swell(swell(swell(given, 1), 1), 0), 0), cells = [];
+  mask.forEach((v, i) => v && cells.push(i));
+  // How fast the colour changes at each cell, taking the largest nearby so that one cell of slip is forgiven.
+  const change = new Float32Array(w * h), near = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; for (let c = 0; c < 3; c++) { const a = px[3 * (i + 1) + c] - px[3 * (i - 1) + c], b = px[3 * (i + w) + c] - px[3 * (i - w) + c]; change[i] += a * a + b * b; } }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { let m = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) m = Math.max(m, change[(y + b) * w + x + a]); near[y * w + x] = Math.sqrt(m); }
+  const rim = (m, i) => !m[i - 1] || !m[i + 1] || !m[i - w] || !m[i + w];
+  const outer = cells.filter(i => rim(mask, i)).map(i => near[i]).sort((a, b) => a - b);
+  // An edge this close to the mask's own is the same edge.
+  const band = new Uint8Array(w * h);
+  for (const i of cells) if (rim(mask, i)) for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) band[i + b * w + a] = 1;
+  // To count as an edge a change must stand well clear of the thing's own markings.
+  const calm = cells.filter(i => !band[i]).map(i => near[i]).sort((a, b) => a - b), clear = Math.min(0.4 * outer[outer.length >> 1], Math.max(6, 3 * (calm[calm.length >> 1] || 0)));
+  /** What is left when a stretch of the smear is undone: from (ax, ay) and `da` of the drop to (bx, by) and `db` of it. */
+  const undo = (list, from, stretch) => {
+    const [ax, ay, da, bx, by, db] = stretch, steps = Math.max(1, Math.ceil(Math.hypot(bx - ax + (db - da) * dx, by - ay + (db - da) * dy) / 2)), left = new Uint8Array(w * h), kept = [], gone = [];
+    for (const i of list) {
+      const x = i % w, y = i / w | 0, fx = dx - shrink * (x - w / 2), fy = dy - shrink * (y - h / 2);
+      let on = 1;
+      for (let k = 0; on && k <= steps; k++) { const t = k / steps, d = da + (db - da) * t, j = at(x + ax + (bx - ax) * t + d * fx, y + ay + (by - ay) * t + d * fy); on = j < 0 ? 0 : from[j]; }
+      if (on) { left[i] = 1; kept.push(i); } else gone.push(i);
+    }
+    return { left, kept, gone };
+  };
+  const shows = ({ left, kept }) => { let n = 0, good = 0; for (const i of kept) if (!band[i] && rim(left, i)) { n++; good += near[i] > clear; } return n < 0.06 * outer.length || kept.length < 0.2 * cells.length ? 0 : good / n; };
+  const far = Math.hypot(dx, dy), foot = far >= 1 ? undo(cells, mask, [0, 0, 0, 0, 0, 1]) : null, tries = [];
+  if (foot) tries.push({ ...foot, good: shows(foot), depth: 1 });
+  for (const start of foot ? [foot, null] : [null]) {
+    const look = (angle, long) => {
+      const d = start ? 1 : 0, u = undo(start ? start.kept : cells, mask, [0, 0, d, long * Math.cos(angle), long * Math.sin(angle), d]);
+      // What a shadow covers has to look like the surface in shadow.
+      const dark = u.gone.filter((_, k) => k % 5 === 0), like = dark.filter(i => shaded(px[3 * i], px[3 * i + 1], px[3 * i + 2])).length / (dark.length || 1);
+      return { ...u, angle, long, good: like > 0.6 ? shows(u) : 0 };
+    };
+    let best = null;
+    for (let q = 0; q < 24; q++) for (let long = 3; long < 0.16 * Math.max(w, h); long *= 1.3) { const t = look(q * Math.PI / 12, long); if (t.good > (best?.good ?? 0.3)) best = t; }
+    if (!best) continue;
+    for (const [da, dl] of [[0.13, 0], [-0.13, 0], [0, 1.13], [0, 0.88], [0.06, 0], [-0.06, 0], [0, 1.06], [0, 0.94]]) { const t = look(best.angle + da, best.long * (dl || 1)); if (t.good > best.good) best = t; }
+    tries.push({ ...best, depth: start ? 2 : 0 });
+    if (start || !foot) continue;
+    const both = undo(best.kept, best.left, [0, 0, 0, 0, 0, 1]);
+    tries.push({ ...both, good: shows(both), depth: 1.5 });
+  }
+  // The smear that starts from the known thickness has less room to fit by chance, so it goes first.
+  const most = Math.max(...tries.map(t => t.good)), best = most > 0.62 ? tries.sort((a, b) => b.depth - a.depth).find(t => t.good > most - 0.2) : null;
+  return best ? best.left : given;
+}
+
+/**
  * @param image the photo
  * @param view  from calibrate
  * @param box   [x0, y0, x1, y1] on the surface, in mm; the thing must be inside it
  * @param up    how thick the thing is, in mm: its outline is taken at its top face
  * @param marks [[x, y, 1 or 0]] places the person says are (1) or are not (0) part of it
+ * @param others middles of things touching this one, whose own middle is `mine`: what is nearer to
+ *              one of them is left out of the sums altogether
  * @returns { rings: photo points, outside first; grain: mm per photo pixel there } or null
  */
-export function trace(image, view, box, { up = 0, marks = [] } = {}) {
+export function trace(image, view, box, { up = 0, marks = [], mine, others = [] } = {}) {
   const bw = box[2] - box[0], bh = box[3] - box[1], edge = 0.1 * Math.max(bw, bh);
   const x0 = box[0] - edge, y0 = box[1] - edge, wide = bw + 2 * edge, tall = bh + 2 * edge;
   const mid = [box[0] + bw / 2, box[1] + bh / 2], a = view.toPhoto(...mid, up), b = view.toPhoto(mid[0] + 1, mid[1], up), c = view.toPhoto(mid[0], mid[1] + 1, up);
@@ -147,7 +213,8 @@ export function trace(image, view, box, { up = 0, marks = [] } = {}) {
   const px = new Float32Array(3 * n);
   const seen = new Uint8Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const p = view.toPhoto(x0 + (x + 0.5) * cell, y0 + (y + 0.5) * cell, up), i = y * w + x;
+    const u = x0 + (x + 0.5) * cell, v = y0 + (y + 0.5) * cell, p = view.toPhoto(u, v, up), i = y * w + x;
+    if (others.some(q => Math.hypot(q[0] - u, q[1] - v) < Math.hypot(mine[0] - u, mine[1] - v))) continue;
     if (!p || p[0] < 0 || p[1] < 0 || p[0] > image.width - 1 || p[1] > image.height - 1) continue;
     seen[i] = 1;
     // Average over the cell, so grain does not drown the difference.
@@ -166,12 +233,12 @@ export function trace(image, view, box, { up = 0, marks = [] } = {}) {
   const gap = (i, j) => (px[3 * i] - px[3 * j]) ** 2 + (px[3 * i + 1] - px[3 * j + 1]) ** 2 + (px[3 * i + 2] - px[3 * j + 2]) ** 2;
   for (let y = 0; y < h; y++) for (let x = 0; x < w - 1; x++) { sum += gap(y * w + x, y * w + x + 1); count++; }
   const beta = 1 / (2 * sum / count + 1e-6), HOLD = 40;
-  let mask = Uint8Array.from(fixed, f => +(f >= 0));
+  let mask = Uint8Array.from(fixed, f => +(f >= 0)), ground = [];
   for (let round = 0; round < 6; round++) {
     const on = [], out = [];
     for (let i = 0; i < n; i++) if (seen[i]) (mask[i] ? on : out).push(i);
     if (on.length < 20 || out.length < 20) return null;
-    const A = mixture(px, on), B = mixture(px, out), pull = new Float32Array(n);
+    const A = mixture(px, on), B = ground = mixture(px, out), pull = new Float32Array(n);
     for (let i = 0; i < n; i++) pull[i] = fixed[i] ? fixed[i] * 1e6 : surprise(B, px[3 * i], px[3 * i + 1], px[3 * i + 2]) - surprise(A, px[3 * i], px[3 * i + 1], px[3 * i + 2]);
     const now = cut(w, h, pull, (i, dx, dy) => HOLD * Math.exp(-beta * gap(i, i + dx + dy * w)) / Math.hypot(dx, dy));
     let moved = 0;
@@ -179,6 +246,11 @@ export function trace(image, view, box, { up = 0, marks = [] } = {}) {
     mask = now;
     if (moved < n * 0.0005) break;
   }
+  const fall = p => { const q = view.toPhoto(...p), s = q && view.toSurface(...q, up); return s ? [(s[0] - p[0]) / cell, (s[1] - p[1]) / cell] : [0, 0]; }, there = fall(mid);
+  mask = topOnly(mask, w, h, px, [...there, (there[0] - fall([mid[0] + bw / 4, mid[1]])[0]) / (bw / 4 / cell)], (x, y, z) => ground.some(g => {
+    const k = (x * g.mx + y * g.my + z * g.mz) / (g.mx ** 2 + g.my ** 2 + g.mz ** 2);
+    return k > 0.25 && k < 0.92 && Math.hypot(x - k * g.mx, y - k * g.my, z - k * g.mz) < 7;
+  }));
   const all = loops(mask, w, h).map(l => ({ l, a: ringArea(l) }));
   const main = all.reduce((m, r) => r.a > (m?.a ?? 0) ? r : m, null);
   if (!main || main.a < 30) return null;

@@ -9,6 +9,7 @@ const jobs = {
   photo(image) { photo = image; return true; },
   find(focal35) { return findReference(photo, { focal35 }); },
   trace(p, size, turn, box, options) { return trace(photo, turned(view(p, size), turn), box, options); },
+  alike(p, size, turn, one, taken, corners) { return alike(photo, turned(view(p, size), turn), one, taken, corners); },
   /** The surface as if seen from straight above, `density` pixels to the millimetre. */
   flat(p, size, turn, [x0, y0, x1, y1], density) {
     const v = turned(view(p, size), turn), w = Math.round((x1 - x0) * density), h = Math.round((y1 - y0) * density), data = new Uint8ClampedArray(4 * w * h);

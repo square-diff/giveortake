@@ -1,12 +1,12 @@
-:root { color-scheme: light dark; --bg: #fff; --ink: #181712; --soft: #5c594c; --line: #d9d5c4; --field: #fff; --tape: #ffcf1a; --on: #181712; --red: #c8201a; --tint: #fff6d2; --stage: #26251f; --din: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
-@media (prefers-color-scheme: dark) { :root { --bg: #191813; --ink: #f3f0e2; --soft: #b3ae9b; --line: #3d3a2e; --field: #232219; --red: #ff8377; --tint: #322d17; --stage: #0e0d0a; } }
+:root { color-scheme: light dark; --bg: #fff; --ink: #181712; --soft: #5c594c; --line: #d9d5c4; --edge: #8a8570; --field: #fff; --tape: #ffcf1a; --on: #181712; --red: #c8201a; --tint: #fff6d2; --stage: #26251f; --din: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Arial Narrow", system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root { --bg: #191813; --ink: #f3f0e2; --soft: #b3ae9b; --line: #3d3a2e; --edge: #7f7a66; --field: #232219; --red: #ff8377; --tint: #322d17; --stage: #0e0d0a; } }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; overflow-x: clip; }
 h1, h2, p, ol, ul { margin: 0; }
 h1 { font: 700 clamp(30px, 4vw, 42px)/1 var(--din); white-space: nowrap; }
 h2 { font: 700 20px/1.2 var(--din); }
-header { background: var(--tape); color: var(--on); }
+header { background: var(--tape); color: var(--on); --red: #c8201a; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 16px 24px 12px; }
 .bar p { flex: 1 1 260px; line-height: 1.35; font-size: 18px; }
 #tape { display: block; width: 100%; height: 34px; }
@@ -20,7 +20,7 @@ button:disabled { opacity: .4; cursor: default; }
 .button.main { background: var(--on); color: #fff; border-color: var(--on); font-weight: 600; padding-inline: 20px; }
 .button.main:hover { background: #3a382d; }
 .button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 0; }
-input[type=number], input[type=text] { width: 100%; min-height: 44px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--field); }
+input[type=number], input[type=text] { width: 100%; min-height: 44px; padding: 6px 10px; border: 1.5px solid var(--edge); border-radius: 6px; background: var(--field); }
 :focus-visible, .button:focus-within { outline: 3px solid var(--red); outline-offset: 2px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .check input { width: 20px; height: 20px; accent-color: var(--red); }
@@ -35,8 +35,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
 #photo { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #photo:focus-visible { outline-offset: -4px; }
 #loupe { position: absolute; width: 140px; height: 140px; border-radius: 50%; border: 3px solid var(--tape); pointer-events: none; background: #000; }
-#zoom { position: absolute; right: 10px; bottom: 10px; display: grid; gap: 4px; }
-#zoom button { width: 44px; padding: 0; }
+#zoom { display: flex; gap: 6px; }
+#zoom button { min-width: 44px; padding-inline: 8px; }
+#wrong { background: var(--tape); color: var(--on); font-weight: 600; white-space: nowrap; }
 #drop { position: absolute; inset: 0; display: grid; place-items: center; background: var(--tape); color: var(--on); font: 700 28px var(--din); }
 #hintbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg); border-top: 1px solid var(--line); min-height: 62px; }
 #hint { flex: 1; line-height: 1.35; }
@@ -72,4 +73,6 @@ aside p { color: var(--soft); font-size: 15px; line-height: 1.4; }
   aside { border-left: 0; }
   .bar { padding: 12px 16px 8px; } aside > section, #how { padding-inline: 16px; }
 }
-@media (max-width: 480px) { #hintbar { flex-wrap: wrap; } #hint { flex: 1 1 100%; } #tools button { padding-inline: 8px; } }
+@media (max-width: 640px) { #hintbar { flex-wrap: wrap; } #hint { flex: 1 1 100%; } #zoom { flex: 1; } #zoom button { flex: 1; } #tools button { padding-inline: 8px; } }
+/* A phone on its side: the photo gets the whole screen. */
+@media (max-height: 500px) { #tape, .bar p { display: none; } .bar { padding-block: 6px; } #work { height: 100svh; } #tools { padding: 4px; } #tools button { grid-auto-flow: column; padding: 4px 8px; gap: 6px; } #hintbar { padding-block: 4px; min-height: 52px; } #hint { font-size: 14px; } }

@@ -10,24 +10,30 @@ function acrossCircle([a, b, c]) {
   return apart(a, b) * apart(b, c) * apart(c, a) * 2 / Math.abs(d);
 }
 
-/** Width and height of the tightest rectangle round some points, at whatever angle is tightest. */
-export function tightBox(points) {
-  const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), hull = [];
+/** The corners of a rubber band stretched round some points. */
+export function hull(points) {
+  const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), out = [];
   for (const list of [pts, [...pts].reverse()]) {
-    const from = hull.length;
+    const from = out.length;
     for (const p of list) {
-      while (hull.length - from > 1 && (hull.at(-1)[0] - hull.at(-2)[0]) * (p[1] - hull.at(-2)[1]) - (hull.at(-1)[1] - hull.at(-2)[1]) * (p[0] - hull.at(-2)[0]) <= 0) hull.pop();
-      hull.push(p);
+      while (out.length - from > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (p[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (p[0] - out.at(-2)[0]) <= 0) out.pop();
+      out.push(p);
     }
-    hull.pop();
+    out.pop();
   }
+  return out;
+}
+
+/** Length and width of the tightest rectangle round some points, and the angle its long side lies at. */
+export function tightBox(points) {
+  const band = hull(points);
   let best = null;
-  hull.forEach((p, i) => {
-    const q = hull[(i + 1) % hull.length], l = apart(p, q) || 1, dx = (q[0] - p[0]) / l, dy = (q[1] - p[1]) / l;
-    const a = hull.map(h => h[0] * dx + h[1] * dy), b = hull.map(h => h[1] * dx - h[0] * dy), w = Math.max(...a) - Math.min(...a), h = Math.max(...b) - Math.min(...b);
-    if (!best || w * h < best[0] * best[1]) best = [w, h];
+  band.forEach((p, i) => {
+    const q = band[(i + 1) % band.length], l = apart(p, q) || 1, dx = (q[0] - p[0]) / l, dy = (q[1] - p[1]) / l;
+    const a = band.map(h => h[0] * dx + h[1] * dy), b = band.map(h => h[1] * dx - h[0] * dy), w = Math.max(...a) - Math.min(...a), h = Math.max(...b) - Math.min(...b);
+    if (!best || w + h < best[0] + best[1]) best = w < h ? [h, w, Math.atan2(dx, -dy)] : [w, h, Math.atan2(dy, dx)];
   });
-  return best.sort((a, b) => b - a);
+  return best;
 }
 
 /**
@@ -51,7 +57,7 @@ function numbers(view, item, points) {
   const out = kind.of(flat);
   if (kind.stands) {
     const top = points.at(-1), base = flat[flat.length >> 1], h = view.heightAt(...base, top[0], top[1]);
-    if (h === null) return null;
+    if (h === null || h <= up) return null; // the top has to be above the foot
     out.push(h - up);
     if (item.kind === 'box') out.push(out[0] * out[1] * out[2]);
   }
@@ -68,8 +74,9 @@ export function measure(camera, item) {
   if (!m || item.kind === 'angle') return m;
   const outline = item.kind === 'outline', powers = outline ? [1, 1, 2] : KINDS[item.kind].gives.map(g => g[1]);
   // Seen from an angle, the near side of a thick thing shows below its top edge, and it is easy to
-  // take the bottom edge for the top one there.
-  const side = outline || item.kind === 'circle' ? 0.3 * (item.up || 0) * Math.tan(Math.min(80, camera.view.tilt) * Math.PI / 180) : 0;
+  // take the bottom edge for the top one there. The share is what bench/trace.mjs finds for thick things.
+  const spots = outline ? item.rings[0] : item.points, look = camera.view.ray(...[0, 1].map(k => spots.reduce((s, p) => s + p[k], 0) / spots.length));
+  const side = outline || item.kind === 'circle' ? (outline ? 0.6 : 0.3) * (item.up || 0) * Math.min(5, Math.hypot(look[0], look[1]) / Math.abs(look[2])) : 0;
   m.from.side = side * side;
   m.sds = m.sds.map((s, k) => Math.hypot(s, FLOOR * powers[k] * m.values[k], powers[k] === 1 ? side : side * (m.values[0] + m.values[1])));
   return m;
@@ -81,12 +88,12 @@ function plainMeasure(camera, item) {
   const thin = item.rings.map(r => r.filter((_, i) => i % Math.ceil(r.length / 90) === 0));
   const result = withDoubt(camera, [], view => {
     const rings = thin.map(r => r.map(p => view.toSurface(p[0], p[1], item.up || 0)));
-    return rings.flat().every(Boolean) ? [...tightBox(rings[0]), Math.abs(ringArea(rings[0])) - rings.slice(1).reduce((s, r) => s + Math.abs(ringArea(r)), 0)] : null;
+    return rings.flat().every(Boolean) ? [...tightBox(rings[0]).slice(0, 2), Math.abs(ringArea(rings[0])) - rings.slice(1).reduce((s, r) => s + Math.abs(ringArea(r)), 0)] : null;
   });
   if (!result) return null;
   const full = surfaceRings(camera, item), edge = 0.5 * item.grain;
   const round = full.reduce((s, r) => s + path([...r, r[0]]), 0);
-  result.values = [...tightBox(full[0]), Math.abs(ringArea(full[0])) - full.slice(1).reduce((s, r) => s + Math.abs(ringArea(r)), 0)];
+  result.values = [...tightBox(full[0]).slice(0, 2), Math.abs(ringArea(full[0])) - full.slice(1).reduce((s, r) => s + Math.abs(ringArea(r)), 0)];
   const own = [1.5 * edge, 1.5 * edge, round * edge];
   result.from.points += own[0] ** 2;
   result.sds = result.sds.map((s, k) => Math.hypot(s, own[k]));
@@ -95,17 +102,22 @@ function plainMeasure(camera, item) {
 
 export const surfaceRings = ({ view }, item) => item.rings.map(r => r.map(p => view.toSurface(p[0], p[1], item.up || 0)));
 
-/** Calibrate from the reference and from any items whose true length has been given. */
+/** Calibrate from the reference and from any items whose true length has been given; `odd` lists those that do not fit it. */
 export function calibrateWith(corners, ref, size, focal35, items) {
-  const plain = calibrate(corners, ref, size, { focal35 });
+  const plain = calibrate(corners, ref, size, { focal35 }), odd = [];
   const given = items.filter(i => i.known > 0 && KINDS[i.kind]?.one);
   if (!plain || !given.length) return plain;
   const known = given.flatMap(i => {
     const m = measure(plain, i);
+    if (!m) return [];
     // What it was clicked with, and what a tape measure can be trusted to.
-    return m ? [{ value: i.known, sd: Math.hypot(Math.sqrt(m.from.points), 0.5, 0.001 * i.known), measure: view => numbers(view, i, i.points) }] : [];
+    const sd = Math.hypot(Math.sqrt(m.from.points), 0.5, 0.001 * i.known);
+    // A length far outside what the reference allows is a slip in one or the other. Bending the
+    // camera to suit it would spoil every other size.
+    if (Math.abs(m.values[0] - i.known) > 4 * Math.hypot(m.sds[0], sd)) { odd.push(i.id); return []; }
+    return [{ value: i.known, sd, measure: view => numbers(view, i, i.points) }];
   });
-  return calibrate(corners, ref, size, { focal35, known }) || plain;
+  return { ...(known.length && calibrate(corners, ref, size, { focal35, known }) || plain), odd };
 }
 
 export const UNITS = {

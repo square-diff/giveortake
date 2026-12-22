@@ -25,10 +25,10 @@
     <div id="stage">
       <canvas id="photo" tabindex="0" role="application" aria-label="Photo. Pick a tool, move the aim with the arrow keys, and press Enter to place a point." aria-describedby="hint"></canvas>
       <canvas id="loupe" width="280" height="280" aria-hidden="true" hidden></canvas>
-      <div id="zoom"><button id="closer" aria-label="Zoom in">+</button><button id="further" aria-label="Zoom out">&minus;</button><button id="whole" aria-label="Show the whole photo">Fit</button></div>
       <div id="drop" hidden>Drop the photo here</div>
     </div>
-    <div id="hintbar"><p id="hint" role="status"></p><button id="done" hidden>Close the shape</button><button id="undo" aria-label="Undo">Undo</button><button id="redo" aria-label="Redo">Redo</button></div>
+    <div id="hintbar"><p id="hint" role="status"></p><button id="wrong" hidden>Not that one</button><button id="done" hidden>Close the shape</button>
+      <div id="zoom"><button id="undo">Undo</button><button id="redo">Redo</button><button id="closer" aria-label="Zoom in">+</button><button id="further" aria-label="Zoom out">&minus;</button><button id="whole" aria-label="Show the whole photo">Fit</button></div></div>
   </section>
 
   <aside aria-label="Measurements">
@@ -39,14 +39,15 @@
         <button id="next">Not that one</button>
       </div>
       <div class="row" id="custom" hidden>
-        <label>Width <input id="refw" type="number" min="1" step="any" inputmode="decimal"></label>
-        <label>Height <input id="refh" type="number" min="1" step="any" inputmode="decimal"></label>
-        <span>mm</span>
+        <label>Width <input id="refw" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label>Height <input id="refh" type="number" min="0" step="any" inputmode="decimal"></label>
+        <span id="refunit">cm</span>
       </div>
       <p id="fit"></p>
     </section>
     <section>
       <div class="head"><h2>Sizes</h2><select id="unit" aria-label="Units"></select></div>
+      <p id="tally" hidden></p>
       <ol id="items"></ol>
       <p id="empty">Nothing measured yet. Pick a tool above the photo.</p>
     </section>

@@ -1,6 +1,7 @@
 // Turning a traced outline into the fewest straight lines and arcs that explain it, then into
 // drawings other programs open. A path is a closed list of [x, y, bulge]; bulge is the tangent of a
 // quarter of the arc's angle to the next point (0 for a straight line), the way DXF has it.
+import { contour, evenly } from './trace.js';
 
 /** Running sums that give the best line or circle through any stretch of points in one step. */
 function sums(points) {
@@ -113,19 +114,44 @@ export function simplify(ring, noise) {
   }) };
 }
 
+/** The circle that the arc from [x, y, bulge] to [u, v] runs along: middle, radius, where it starts and how far round it goes. */
+function arcOf([x, y, bulge], [u, v]) {
+  const angle = 4 * Math.atan(bulge), chord = Math.hypot(u - x, v - y), r = chord / (2 * Math.sin(angle / 2)), h = r * Math.cos(angle / 2);
+  const cx = (x + u) / 2 - (v - y) / chord * h, cy = (y + v) / 2 + (u - x) / chord * h;
+  return { cx, cy, r: Math.abs(r), from: Math.atan2(y - cy, x - cx), angle };
+}
+
 /** Straight-line points along a shape, no further than `error` from its arcs. */
 export function flatten(shape, error = 0.05) {
   if (shape.circle) {
     const [x, y, r] = shape.circle, k = Math.max(12, Math.ceil(Math.PI / Math.acos(Math.max(0, 1 - error / r))));
     return Array.from({ length: k }, (_, i) => [x + r * Math.cos(2 * Math.PI * i / k), y + r * Math.sin(2 * Math.PI * i / k)]);
   }
-  return shape.path.flatMap(([x, y, bulge], i) => {
-    if (Math.abs(bulge) < 1e-6) return [[x, y]];
-    const [u, v] = shape.path[(i + 1) % shape.path.length], angle = 4 * Math.atan(bulge), chord = Math.hypot(u - x, v - y), r = chord / (2 * Math.sin(angle / 2));
-    const h = r * Math.cos(angle / 2), cx = (x + u) / 2 - (v - y) / chord * h, cy = (y + v) / 2 + (u - x) / chord * h, a0 = Math.atan2(y - cy, x - cx);
-    const k = Math.max(1, Math.ceil(Math.abs(angle) / (2 * Math.acos(Math.max(0, 1 - error / Math.abs(r))) || 1)));
-    return Array.from({ length: k }, (_, q) => [cx + Math.abs(r) * Math.cos(a0 + angle * q / k), cy + Math.abs(r) * Math.sin(a0 + angle * q / k)]);
+  return shape.path.flatMap((p, i) => {
+    if (Math.abs(p[2]) < 1e-6) return [[p[0], p[1]]];
+    const { cx, cy, r, from, angle } = arcOf(p, shape.path[(i + 1) % shape.path.length]);
+    const k = Math.max(1, Math.ceil(Math.abs(angle) / (2 * Math.acos(Math.max(0, 1 - error / r)) || 1)));
+    return Array.from({ length: k }, (_, q) => [cx + r * Math.cos(from + angle * q / k), cy + r * Math.sin(from + angle * q / k)]);
   });
+}
+
+/** The rings moved outwards by `by` all round, holes shrinking: room for a thing to drop into its cut-out. */
+export function grow(rings, by) {
+  const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]), x0 = Math.min(...xs) - by, y0 = Math.min(...ys) - by, wide = Math.max(...xs) + by - x0, tall = Math.max(...ys) + by - y0;
+  const cell = Math.max(wide, tall) / 240, w = Math.ceil(wide / cell) + 5, h = Math.ceil(tall / cell) + 5, height = new Float32Array(w * h);
+  const sides = rings.flatMap(r => r.map((p, i) => [...p, ...r[(i + 1) % r.length]]));
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = x0 + (i - 2) * cell, y = y0 + (j - 2) * cell;
+    let near = Infinity, on = false;
+    for (const [a, b, c, d] of sides) {
+      const ux = c - a, uy = d - b, t = Math.max(0, Math.min(1, ((x - a) * ux + (y - b) * uy) / (ux * ux + uy * uy || 1))), e = (a + t * ux - x) ** 2 + (b + t * uy - y) ** 2;
+      if (e < near) near = e;
+      if (b > y !== d > y && x < ux * (y - b) / uy + a) on = !on;
+    }
+    height[j * w + i] = Math.sqrt(near) * (on ? 1 : -1) + by;
+  }
+  const v = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? -1 : height[y * w + x];
+  return contour(v, w, h).map(loop => evenly(loop.map(([x, y]) => [x0 + (x - 2) * cell, y0 + (y - 2) * cell]), Math.max(40, Math.min(480, loop.length))));
 }
 
 const bounds = shapes => {
@@ -159,6 +185,44 @@ export function toDxf(shapes) {
   }
   out.push(0, 'ENDSEC', 0, 'EOF');
   return out.join('\n') + '\n';
+}
+
+/**
+ * A PDF that prints at true size, over as many sheets as it takes. Trim each sheet to its frame and
+ * butt them together: the lines run on a little past the frame, so a slip of the scissors does not show.
+ * @param paper [width, height] in mm; it is turned on its side if that saves sheets
+ */
+export function toPdf(shapes, paper, inches = false) {
+  const M = 12, over = 5, k = 72 / 25.4, [x0, y0, x1, y1] = bounds(shapes), wide = x1 - x0 + 4, tall = y1 - y0 + 4;
+  const fit = ([W, H]) => ({ W, H, w: W - 2 * M, h: H - 2 * M, across: Math.ceil(wide / (W - 2 * M)), down: Math.ceil(tall / (H - 2 * M)) });
+  const [{ W, H, w, h, across, down }] = [fit(paper), fit([...paper].reverse())].sort((a, b) => a.across * a.down - b.across * b.down), sheets = across * down;
+  const left = x0 - 2 - (across * w - wide) / 2, top = y0 - 2 - (down * h - tall) / 2; // the drawing sits in the middle of the sheets
+  const bow = ({ cx, cy, r, from, angle }) => {
+    const n = Math.ceil(Math.abs(angle) / (Math.PI / 2) - 1e-9), t = angle / n, q = 4 / 3 * Math.tan(t / 4) * r;
+    return Array.from({ length: n }, (_, i) => { const a = from + i * t, b = a + t; return [cx + r * Math.cos(a) - q * Math.sin(a), cy + r * Math.sin(a) + q * Math.cos(a), cx + r * Math.cos(b) + q * Math.sin(b), cy + r * Math.sin(b) - q * Math.cos(b), cx + r * Math.cos(b), cy + r * Math.sin(b)].map(n3).join(' ') + ' c'; }).join('\n');
+  };
+  const drawing = shapes.map(s => {
+    if (s.circle) { const [cx, cy, r] = s.circle; return `${n3(cx + r)} ${n3(cy)} m\n${bow({ cx, cy, r, from: 0, angle: 2 * Math.PI })}\nh`; }
+    return `${n3(s.path[0][0])} ${n3(s.path[0][1])} m\n` + s.path.map((p, i) => { const q = s.path[(i + 1) % s.path.length]; return Math.abs(p[2]) < 1e-6 ? `${n3(q[0])} ${n3(q[1])} l` : bow(arcOf(p, q)); }).join('\n') + '\nh';
+  }).join('\n') + '\nS';
+  const out = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'], pages = [];
+  for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) {
+    const n = j * across + i + 1, rule = inches ? 50.8 : 50;
+    // Millimetres from the top left of the paper from here on; words are turned back the right way up.
+    const word = (x, y, text) => `BT /F1 2.6 Tf 1 0 0 -1 ${n3(x)} ${n3(y)} Tm (${text}) Tj ET`;
+    const body = [`${n3(k)} 0 0 ${n3(-k)} 0 ${n3(H * k)} cm`,
+      'q', `${M - over} ${M - over} ${n3(w + 2 * over)} ${n3(h + 2 * over)} re W n`, `1 0 0 1 ${n3(M - left - i * w)} ${n3(M - top - j * h)} cm`, '0.35 w 1 j 1 J', drawing, 'Q',
+      sheets > 1 ? `0.6 G 0.15 w [2 2] 0 d ${M} ${M} ${n3(w)} ${n3(h)} re S [] 0 d 0 G` : '',
+      `0.3 w ${M} ${n3(H - 6)} m ${n3(M + rule)} ${n3(H - 6)} l S ${M} ${n3(H - 7)} m ${M} ${n3(H - 5)} l S ${n3(M + rule)} ${n3(H - 7)} m ${n3(M + rule)} ${n3(H - 5)} l S`,
+      word(M + rule + 3, H - 5.2, `This line is ${inches ? '2 inches' : '50 mm'} long when printed at 100%, not "fit to page".${sheets > 1 ? ` Sheet ${n} of ${sheets}: row ${j + 1}, column ${i + 1}.` : ''}`)].join('\n');
+    pages.push(`${out.length + 1} 0 R`);
+    out.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n3(W * k)} ${n3(H * k)}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${out.length + 2} 0 R >>`, `<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
+  }
+  out[1] = `<< /Type /Pages /Kids [${pages.join(' ')}] /Count ${sheets} >>`;
+  let file = '%PDF-1.4\n';
+  const starts = out.map((o, i) => { const at = file.length; file += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; }), xref = file.length;
+  file += `xref\n0 ${out.length + 1}\n0000000000 65535 f \n${starts.map(v => `${String(v).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${out.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return { file, sheets };
 }
 
 /** Cut a polygon with holes into triangles, by clipping ears. Rings must not cross. */
