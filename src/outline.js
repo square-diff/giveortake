@@ -1,7 +1,7 @@
 // Turning a traced outline into the fewest straight lines and arcs that explain it, then into
 // drawings other programs open. A path is a closed list of [x, y, bulge]; bulge is the tangent of a
 // quarter of the arc's angle to the next point (0 for a straight line), the way DXF has it.
-import { contour, evenly } from './trace.js';
+import { contour, evenly, ringArea } from './trace.js';
 
 /** Running sums that give the best line or circle through any stretch of points in one step. */
 function sums(points) {
@@ -135,23 +135,87 @@ export function flatten(shape, error = 0.05) {
   });
 }
 
-/** The rings moved outwards by `by` all round, holes shrinking: room for a thing to drop into its cut-out. */
-export function grow(rings, by) {
+/** One closed line moved sideways by `by`, away from its inside (way 1) or into it (way -1). Null if parts of it would vanish or meet. */
+function beside(shape, way, by) {
+  if (shape.circle) { const [x, y, r] = shape.circle; return r + way * by > 0.01 * by ? { circle: [x, y, r + way * by] } : null; }
+  const { path } = shape, n = path.length, s = way * Math.sign(ringArea(flatten(shape)));
+  const pieces = path.map((p, i) => {
+    const q = path[(i + 1) % n];
+    if (Math.abs(p[2]) < 1e-6) { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, d = [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; return { p, q, x: p[0] + s * by * d[1], y: p[1] - s * by * d[0], dx: d[0], dy: d[1], t0: d, t1: d }; }
+    const { cx, cy, r, from, angle } = arcOf(p, q), w = Math.sign(angle), along = a => [-w * Math.sin(a), w * Math.cos(a)];
+    return { p, q, x: cx, y: cy, r: r + s * w * by, angle, t0: along(from), t1: along(from + angle) };
+  });
+  if (pieces.some(a => a.r <= 0.01 * by)) return null;
+  const joints = pieces.map((b, i) => { // where the piece before ends and this one starts
+    const a = pieces[(i + n - 1) % n], bend = Math.atan2(a.t1[0] * b.t0[1] - a.t1[1] * b.t0[0], a.t1[0] * b.t0[0] + a.t1[1] * b.t0[1]), put = t => [b.p[0] + s * by * t[1], b.p[1] - s * by * t[0]];
+    if (bend * s > 0 || Math.abs(bend) < 0.03) return { end: put(a.t1), start: put(b.t0), bend }; // a corner is gone round at the same distance
+    const x = crossing(a, b, b.p, 30 * by);
+    return x && { end: x, start: x, bend: 0 };
+  });
+  if (!joints.every(Boolean)) return null;
+  const out = [];
+  for (const [i, a] of pieces.entries()) {
+    const { start } = joints[i], { end, bend } = joints[(i + 1) % n];
+    let bulge = 0;
+    if (a.r) {
+      const w = Math.sign(a.angle), turn = (w * (Math.atan2(end[1] - a.y, end[0] - a.x) - Math.atan2(start[1] - a.y, start[0] - a.x)) + 4 * Math.PI) % (2 * Math.PI);
+      if (turn > Math.abs(a.angle) + 0.1) return null;
+      bulge = w * Math.tan(turn / 4);
+    } else if ((end[0] - start[0]) * a.dx + (end[1] - start[1]) * a.dy <= 0) return null;
+    out.push([...start, bulge]);
+    if (Math.hypot(joints[(i + 1) % n].start[0] - end[0], joints[(i + 1) % n].start[1] - end[1]) > 1e-3 * by) out.push([...end, Math.tan(bend / 4)]);
+  }
+  return { path: out };
+}
+
+/** The nearest place to p on any of some sides [x, y, x, y], and how far it is. */
+function nearest(sides, [x, y]) {
+  let best = [0, 0, Infinity];
+  for (const [a, b, c, d] of sides) {
+    const ux = c - a, uy = d - b, t = Math.max(0, Math.min(1, ((x - a) * ux + (y - b) * uy) / (ux * ux + uy * uy || 1))), e = Math.hypot(a + t * ux - x, b + t * uy - y);
+    if (e < best[2]) best = [a + t * ux, b + t * uy, e];
+  }
+  return best;
+}
+const sidesOf = rings => rings.flatMap(r => r.map((p, i) => [...p, ...r[(i + 1) % r.length]]));
+
+/** An outline, its outside first, moved outwards by `by` all round, holes shrinking: room for a thing to drop into its cut-out. */
+export function grow(shapes, by) {
+  const rings = shapes.map(s => flatten(s, 0.01 * by)), sides = sidesOf(rings), exact = shapes.map((s, k) => beside(s, k ? -1 : 1, by));
+  // Right only if every part of it is the asked distance away, which fails where a gap has closed.
+  const right = s => { const list = sidesOf([flatten(s, 0.01 * by)]), step = Math.max(by, list.reduce((l, [a, b, c, d]) => l + Math.hypot(c - a, d - b), 0) / 3000); return list.every(([a, b, c, d]) => { const n = Math.ceil(Math.hypot(c - a, d - b) / step); for (let k = 0; k < n; k++) if (Math.abs(nearest(sides, [a + (c - a) * k / n, b + (d - b) * k / n])[2] / by - 1) > 0.04) return false; return true; }); };
+  return exact.every(s => s && right(s)) ? exact : blend(rings, sides, by);
+}
+/** The same where gaps close or holes fill up, by drawing the line at that distance on a grid. */
+function blend(rings, sides, by) {
   const xs = rings[0].map(p => p[0]), ys = rings[0].map(p => p[1]), x0 = Math.min(...xs) - by, y0 = Math.min(...ys) - by, wide = Math.max(...xs) + by - x0, tall = Math.max(...ys) + by - y0;
   const cell = Math.max(wide, tall) / 240, w = Math.ceil(wide / cell) + 5, h = Math.ceil(tall / cell) + 5, height = new Float32Array(w * h);
-  const sides = rings.flatMap(r => r.map((p, i) => [...p, ...r[(i + 1) % r.length]]));
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const x = x0 + (i - 2) * cell, y = y0 + (j - 2) * cell;
-    let near = Infinity, on = false;
-    for (const [a, b, c, d] of sides) {
-      const ux = c - a, uy = d - b, t = Math.max(0, Math.min(1, ((x - a) * ux + (y - b) * uy) / (ux * ux + uy * uy || 1))), e = (a + t * ux - x) ** 2 + (b + t * uy - y) ** 2;
-      if (e < near) near = e;
-      if (b > y !== d > y && x < ux * (y - b) / uy + a) on = !on;
-    }
-    height[j * w + i] = Math.sqrt(near) * (on ? 1 : -1) + by;
+    let on = false;
+    for (const [a, b, c, d] of sides) if (b > y !== d > y && x < (c - a) * (y - b) / (d - b) + a) on = !on;
+    height[j * w + i] = nearest(sides, [x, y])[2] * (on ? 1 : -1) + by;
   }
   const v = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? -1 : height[y * w + x];
-  return contour(v, w, h).map(loop => evenly(loop.map(([x, y]) => [x0 + (x - 2) * cell, y0 + (y - 2) * cell]), Math.max(40, Math.min(480, loop.length))));
+  // The grid says which lines there are. Each point is then put at exactly the right distance, a few
+  // times over so that one between two walls settles where it is clear of both.
+  const settle = p => {
+    for (let k = 0; k < 6; k++) {
+      const [qx, qy, near] = nearest(sides, p);
+      if (near < 1e-6 * cell || Math.abs(near - by) < 1e-4 * by) break;
+      p = [qx + (p[0] - qx) * by / near, qy + (p[1] - qy) * by / near];
+    }
+    return p;
+  };
+  const between = (p, q, deep) => {
+    const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], s = settle(m);
+    return deep && Math.hypot(s[0] - m[0], s[1] - m[1]) > 0.01 * by ? [...between(p, s, deep - 1), s, ...between(s, q, deep - 1)] : [];
+  };
+  return contour(v, w, h).map(loop => {
+    const ring = loop.map(([x, y]) => settle([x0 + (x - 2) * cell, y0 + (y - 2) * cell])), fine = ring.flatMap((p, i) => [p, ...between(p, ring[(i + 1) % ring.length], 6)]);
+    const long = fine.reduce((s, p, i) => s + Math.hypot(p[0] - fine[(i + 1) % fine.length][0], p[1] - fine[(i + 1) % fine.length][1]), 0);
+    return simplify(evenly(fine, Math.round(Math.max(60, Math.min(1000, 3 * long / by)))), 0.05 * by);
+  });
 }
 
 const bounds = shapes => {
@@ -192,10 +256,11 @@ export function toDxf(shapes) {
  * butt them together: the lines run on a little past the frame, so a slip of the scissors does not show.
  * @param paper [width, height] in mm; it is turned on its side if that saves sheets
  */
-export function toPdf(shapes, paper, inches = false) {
+export function toPdf(shapes, paper, inches = false, most = 60) {
   const M = 12, over = 5, k = 72 / 25.4, [x0, y0, x1, y1] = bounds(shapes), wide = x1 - x0 + 4, tall = y1 - y0 + 4;
   const fit = ([W, H]) => ({ W, H, w: W - 2 * M, h: H - 2 * M, across: Math.ceil(wide / (W - 2 * M)), down: Math.ceil(tall / (H - 2 * M)) });
   const [{ W, H, w, h, across, down }] = [fit(paper), fit([...paper].reverse())].sort((a, b) => a.across * a.down - b.across * b.down), sheets = across * down;
+  if (!(sheets <= most)) throw new Error(`That would take ${sheets} sheets of paper. Save an SVG for a print shop instead.`);
   const left = x0 - 2 - (across * w - wide) / 2, top = y0 - 2 - (down * h - tall) / 2; // the drawing sits in the middle of the sheets
   const bow = ({ cx, cy, r, from, angle }) => {
     const n = Math.ceil(Math.abs(angle) / (Math.PI / 2) - 1e-9), t = angle / n, q = 4 / 3 * Math.tan(t / 4) * r;

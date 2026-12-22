@@ -92,20 +92,27 @@ async function open(blob, ready = null) {
     whole();
     message = '';
     checked = !!kept;
-    if (kept) { state = kept; refresh(); return; }
+    if (kept) {
+      const { lost, ...rest } = kept;
+      state = rest; refresh();
+      return lost ? say_(`${lost} of the measurements in that picture could not be read, and ${lost > 1 ? 'are' : 'is'} left out.`, true) : undefined;
+    }
     state = { ref: 'card', refw: 0, refh: 0, corners: null, focal35: focalLength(bytes), items: [] };
     refresh();
     say_('Looking for a card or a sheet of paper…');
     const found = await ask('find', state.focal35);
     if (turn !== latest) return;
     guesses = found;
-    if (guesses[0]?.score > 0.6) { useGuess(0); message = ''; } else own();
+    if (guesses[0]?.score > 0.6) useGuess(0); else own();
+    message = '';
     refresh();
   } catch (e) { say_(`Something went wrong opening that: ${e.message}`, true); }
 }
-const useGuess = i => { const g = guesses[i]; state.ref = g.ref; state.corners = g.corners; state.guess = i; state.unsure = false; };
+const useGuess = i => { const g = guesses[i]; state.ref = g.ref; state.corners = g.corners; state.guess = i; state.unsure = null; };
 /** Leave the corners to the person. */
-const own = () => { state.corners = middle(); state.guess = -1; state.unsure = true; };
+const own = () => { state.corners = middle(); state.guess = -1; state.unsure = state.corners; };
+/** After one corner has been put somewhere: true once all four have. */
+const allPlaced = () => { state.unsure = state.unsure?.filter(p => state.corners.includes(p)); if (!state.unsure?.length) state.unsure = null; return !state.unsure; };
 const middle = () => { const { width: w, height: h } = photo.image, s = 0.006 * w; return [[0.35, 0.38], [0.65, 0.38], [0.65, 0.62], [0.35, 0.62]].map(([x, y]) => [x * w, y * h, s]); };
 
 const plain = s => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80);
@@ -120,33 +127,34 @@ function tidyState(s) {
   if (!s || s.app !== 'giveortake' || !Array.isArray(s.corners) || s.corners.length !== 4 || !s.corners.every(pt) || !Array.isArray(s.items)) return null;
   if (!Object.hasOwn(REFERENCES, s.ref) && s.ref !== 'other') return null;
   if (Object.hasOwn(UNITS, s.unit)) $('unit').value = unit = s.unit;
-  const items = s.items.slice(0, 500).flatMap(i => {
+  let room = 150000; // outline points in all, so that no file can bring the page to a stop
+  const items = s.items.slice(0, 1000).flatMap(i => {
     if (!i || typeof i !== 'object') return [];
     const base = { id: ++ids, kind: i.kind, name: plain(i.name ?? ''), up: num(i.up, 0, 1e6) ? i.up : 0, known: num(i.known, 0, 1e7) ? i.known : 0, room: num(i.room, 0, 1e5) ? i.room : 0 };
     if (i.kind === 'outline') {
       const spot = p => Array.isArray(p) && num(p[0], -1e5, 1e5) && num(p[1], -1e5, 1e5), spots = l => Array.isArray(l) ? l.slice(0, 200).filter(spot) : [];
-      if (!Array.isArray(i.rings) || !i.rings.length || i.rings.length > 200 || !i.rings.every(r => Array.isArray(r) && r.length > 7 && r.length < 2000 && r.every(spot)) || spots(i.box).length !== 2 || !num(i.grain, 1e-6, 1e5)) return [];
+      if (!Array.isArray(i.rings) || !i.rings.length || !i.rings.every(r => Array.isArray(r) && r.length > 7 && r.length < 2000 && (room -= r.length) > 0 && r.every(spot)) || spots(i.box).length !== 2 || !num(i.grain, 1e-6, 1e5)) return [];
       return [{ ...base, rings: i.rings, box: i.box, grain: i.grain, marks: spots(i.marks), others: spot(i.mine) ? spots(i.others) : [], mine: spot(i.mine) ? i.mine : null }];
     }
     const k = Object.hasOwn(KINDS, i.kind) && KINDS[i.kind];
     if (!k || !Array.isArray(i.points) || i.points.length < k.least || i.points.length > k.most || !i.points.every(pt)) return [];
     return [{ ...base, points: i.points }];
   });
-  return { ref: s.ref, corners: inOrder(s.corners), refw: num(s.refw, 1, 1e5) ? s.refw : 0, refh: num(s.refh, 1, 1e5) ? s.refh : 0, focal35: num(s.focal35, 0, 2000) ? s.focal35 : 0, items };
+  return { ref: s.ref, corners: inOrder(s.corners), refw: num(s.refw, 1, 1e5) ? s.refw : 0, refh: num(s.refh, 1, 1e5) ? s.refh : 0, focal35: num(s.focal35, 0, 2000) ? s.focal35 : 0, items, lost: s.items.length - items.length };
 }
 
 // ---------- working things out ----------
 const results = new Map();
 function refresh() {
   results.clear(); camera = null;
-  if (state?.corners && refSize().w && refSize().h) {
+  if (state?.corners && !state.unsure && refSize().w && refSize().h) { // no sizes until something gives the scale
     const { width, height } = photo.image, ref = refSize();
     camera = calibrateWith(state.corners, ref, { width, height }, state.focal35, state.items);
     if (camera) for (const i of state.items) results.set(i.id, measure(camera, i));
   }
   list(); controls(); draw();
 }
-const trusted = () => camera && !state.unsure && camera.misfit < 2;
+const trusted = () => camera && camera.misfit < 2;
 
 /** Which way round the reference lies: its long side may be along the first side or the second. */
 function turnToFit() {
@@ -330,13 +338,15 @@ function boxOn([p, q], up = 0) {
   return v && { turn, V, box: [Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])] };
 }
 
+/** The highest number in use after a name. */
+const last = stem => Math.max(0, ...state.items.map(i => i.name.startsWith(stem) ? +i.name.slice(stem.length) || 0 : 0));
 function finishShape() {
   if (tool === 'area' && crossed(points)) { controls(); return say_('The side that closes it would cross another. Go on round the edge, or press Undo to take back a point.', true); }
   const kind = tool;
   const got = points; points = [];
   change(() => {
-    const id = ++ids, n = state.items.filter(i => i.kind === kind).length + 1;
-    state.items.push({ id, kind, name: `${NAMES[kind]} ${n}`, points: got, up: 0, known: 0 });
+    const id = ++ids;
+    state.items.push({ id, kind, name: `${NAMES[kind]} ${last(NAMES[kind]) + 1}`, points: got, up: 0, known: 0 });
     chosen = id;
   });
   const i = item(chosen), r = results.get(chosen);
@@ -369,21 +379,26 @@ function place(p) {
 
 /** Trace what is in the box, from photo points. The box is where the thing appears, so it is taken at the height of its top. */
 async function traceBox({ box, up = 0, marks = [], mine, others = [] }) {
-  const on = boxOn(box, up), put = p => on.V.toSurface(p[0], p[1], up), v = camera.view;
+  const on = boxOn(box, up), put = p => on.V.toSurface(p[0], p[1], up), v = camera?.view;
   if (!on) return null;
   const found = await ask('trace', v.p, v.size, on.turn, on.box, { up, marks: marks.flatMap(m => { const s = put(m); return s ? [[...s, m[2]]] : []; }), mine: mine && put(mine), others: mine ? others.map(put).filter(Boolean) : [] });
   return found;
 }
 /** Run a slow job with the page showing that it is busy. */
 async function slowly(text, work) {
-  busy++; controls(); list(); say_(text);
-  try { return await work(); } catch (e) { say_(`That did not work: ${e.message}`, true); return null; } finally { busy--; list(); while (held?.before) await new Promise(r => setTimeout(r, 50)); } // do not cut into a drag
+  const keep = document.activeElement?.dataset?.keep;
+  busy++; controls(); say_(text);
+  try { return await work(); } catch (e) { say_(`That did not work: ${e.message}`, true); return null; } finally {
+    busy--; lock();
+    if (keep && document.activeElement === document.body) document.querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
+    while (held?.before) await new Promise(r => setTimeout(r, 50)); // do not cut into a drag
+  }
 }
 async function newOutline(box) {
   const mine = photo, found = await slowly('Finding the outline…', () => traceBox({ box }));
   if (photo !== mine) return;
   if (!found) { controls(); return say_('Nothing in that box stands out from what it is lying on. Try a tighter box, or a plainer background.', true); }
-  change(() => { const id = ++ids; state.items.push({ id, kind: 'outline', name: `Outline ${state.items.filter(i => i.kind === 'outline').length + 1}`, ...found, box, marks: [], up: 0, known: 0, room: 0 }); chosen = id; });
+  change(() => { const id = ++ids; state.items.push({ id, kind: 'outline', name: `Outline ${last('Outline') + 1}`, ...found, box, marks: [], up: 0, known: 0, room: 0 }); chosen = id; });
   say_('Traced. Now type how thick it is, or it will come out a little too big.');
 }
 /** Trace again with something changed. One at a time, so that each starts from what the last one left. */
@@ -401,7 +416,7 @@ async function redo(id, edit) {
 /** Trace everything else in the photo that looks like this one. */
 let halt = false;
 async function findOthers(id) {
-  const i = item(id), mine = photo, on = boxOn(i.box, i.up), v = camera.view, got = [], round = r => r.reduce((s, p) => [s[0] + p[0] / r.length, s[1] + p[1] / r.length], [0, 0]);
+  const i = { ...item(id) }, mine = photo, on = boxOn(i.box, i.up), v = camera.view, got = [], round = r => r.reduce((s, p) => [s[0] + p[0] / r.length, s[1] + p[1] / r.length], [0, 0]);
   const has = (ring, [x, y]) => ring.reduce((on, a, n) => { const b = ring[(n + 1) % ring.length]; return a[1] > y !== b[1] > y && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] ? !on : on; }, false);
   halt = false;
   const clumps = await slowly('Looking for others like it…', async () => {
@@ -417,11 +432,12 @@ async function findOthers(id) {
     return clumps;
   });
   if (photo !== mine || clumps === null || !item(id)) return controls();
+  if (item(id).up !== i.up || item(id).rings !== i.rings) { controls(); return say_('The outline changed while looking, so nothing was added. Press Find others like it again.', true); }
   const rest = clumps ? ` ${clumps === 1 ? 'One pile was' : `${clumps} piles were`} too tangled to tell apart.` : '';
   if (!got.length) { controls(); return say_(`Nothing else like it was found.${rest}`); }
   const stem = i.name.replace(/\s*\d+$/, '') || 'Outline';
   change(() => {
-    let n = Math.max(1, ...state.items.map(q => q.name.startsWith(stem) ? +q.name.slice(stem.length) || 0 : 0));
+    let n = Math.max(1, last(stem));
     for (const g of got) state.items.push({ id: ++ids, kind: 'outline', name: `${stem} ${++n}`, marks: [], up: i.up, known: 0, room: i.room, ...g });
   });
   say_(`Found ${got.length} more.${rest} Delete any that do not belong.`);
@@ -518,7 +534,8 @@ function release(e) {
     state = now;
     if (h.id) { const i = item(h.id); i.points = i.points.map((q, n) => n === h.n && inPhoto(q) ? settlePoint(...s, e.altKey) : q); }
     else {
-      state.unsure = false; state.guess = -1;
+      state.guess = -1;
+      if (!allPlaced()) return;
       // Fit the sides again near where the corners were put. It is kept only if it stays close by.
       const near = state.corners.map((q, n) => n === h.corner ? [q[0], q[1], Math.max(2, 6 / at.z)] : [q[0], q[1], Math.max(2, q[2])]), sharp = e.altKey ? null : sharpen(photo.image, near);
       if (sharp && sharp.every((q, n) => Math.hypot(q[0] - near[n][0], q[1] - near[n][1]) < 2.5 * near[n][2])) state.corners = sharp;
@@ -529,6 +546,9 @@ function release(e) {
 board.addEventListener('pointerup', release);
 board.addEventListener('pointercancel', release);
 board.addEventListener('wheel', e => { if (!photo) return; e.preventDefault(); fitted = false; zoomBy(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0022)), ...spot(e)); }, { passive: false });
+let pinched = 1; // Safari on a Mac tells of a pinch on the trackpad in its own way
+board.addEventListener('gesturestart', e => { e.preventDefault(); pinched = 1; });
+board.addEventListener('gesturechange', e => { e.preventDefault(); if (photo && !fingers.size) { fitted = false; zoomBy(e.scale / pinched, ...spot(e)); pinched = e.scale; } });
 board.addEventListener('dblclick', () => { if (tool === 'area' && points.length >= 3) finishShape(); });
 
 function addMark(p) {
@@ -557,7 +577,7 @@ board.addEventListener('keydown', e => {
       if (!held?.key) { const g = grab(s); if (g) { held = { key: true, ...g }; if (g.id) chosen = g.id; say_('Picked up. Move it with the arrows and press Enter to put it down.'); refresh(); } return; }
       const h = held; held = null;
       if (h.id && !item(h.id)) return;
-      return change(() => { if (h.id) { const i = item(h.id); i.points = i.points.map((q, n) => n === h.n ? settlePoint(...s, e.altKey) : q); } else { state.corners = state.corners.map((q, n) => n === h.corner ? settlePoint(...s, true) : q); state.unsure = false; turnToFit(); } });
+      return change(() => { if (h.id) { const i = item(h.id); i.points = i.points.map((q, n) => n === h.n ? settlePoint(...s, e.altKey) : q); } else { state.corners = state.corners.map((q, n) => n === h.corner ? settlePoint(...s, true) : q); state.guess = -1; if (allPlaced()) turnToFit(); } });
     }
     if (!trusted()) return say_('Set the scale first: put the four corners on the card or paper.', true);
     if (tool === 'outline' || tool === 'flat') {
@@ -598,16 +618,17 @@ function controls() {
   $('undo').disabled = !past.length && !points.length; $('redo').disabled = !future.length;
   $('done').hidden = !(tool === 'area' && points.length >= 3);
   $('next').hidden = $('wrong').hidden = !guesses.length; if (checked || busy || points.length || state?.items.length) $('wrong').hidden = true;
-  $('picture').disabled = !camera; $('table').disabled = !state?.items.length;
+  $('picture').disabled = !camera; $('table').disabled = ![...results.values()].some(Boolean);
   $('ref').disabled = !state?.corners; $('custom').hidden = state?.ref !== 'other';
   if (state) { $('ref').value = state.ref; for (const id of ['refw', 'refh']) if (document.activeElement !== $(id)) $(id).value = inUnit(state[id]); $('refunit').textContent = UNITS[unit].name; }
   if (!busy && !messageBad) $('hint').textContent = mark ? (mark.keep ? 'Press a place that should be part of it.' : 'Press a place that should not be part of it.') : message || (state?.unsure ? NO_REF : !checked && trusted() && tool === 'move' ? `Sizes come from the yellow frame, taken as ${refName()}. Is that right?` : TOOLS[tool][Math.min(TOOLS[tool].length - 1, 2 + points.length)]);
   if (!busy) { message = ''; messageBad = false; }
+  lock();
   const fit = $('fit'); fit.className = '';
   if (!state?.corners) fit.textContent = photo ? '' : 'Open a photo to begin.';
   else if (!refSize().w || !refSize().h) fit.textContent = 'Type how wide and how high it is.';
+  else if (state.unsure) fit.textContent = `Drag ${state.unsure.length === 4 ? 'the four corners' : `the other ${state.unsure.length === 1 ? 'corner' : `${state.unsure.length} corners`}`} onto your card or paper.`;
   else if (!camera) { fit.textContent = 'Those four corners do not make a rectangle seen from any angle. Drag them onto the reference.'; fit.className = 'bad'; }
-  else if (state.unsure) fit.textContent = 'Drag the four corners onto your card or paper.';
   else if (camera.misfit >= 2) { fit.textContent = `The corners do not match ${refName()}. Check where they are, and that the right kind is chosen. If both are right, the photo may have been cropped: use the original.`; fit.className = 'bad'; }
   else {
     const lean = camera.view.tilt, odd = camera.odd?.map(item) || [], given = state.items.filter(i => i.known > 0).length - odd.length;
@@ -618,14 +639,21 @@ function controls() {
   }
 }
 
-// A field being left changes the list, and that must not pull a button out from under the press that left it.
-let pressing = false, later = false;
-addEventListener('pointerdown', e => { pressing = $('items').contains(e.target); }, true);
-for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => setTimeout(() => { pressing = false; if (later) list(); }));
+// Drawing the list afresh must not pull a button out from under the press that is on its way to it, take
+// the keyboard's place while it moves from one field to the next, or lose what is half typed.
+let pressing = 0, leaving = false, later = false;
+const again = () => { if (later) list(); };
+addEventListener('pointerdown', e => { clearTimeout(pressing); pressing = $('items').contains(e.target) ? -1 : 0; }, true);
+for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => { if (pressing) pressing = setTimeout(() => { pressing = 0; again(); }, 500); }); // on a phone the click comes well after
+addEventListener('click', () => { if (pressing) { clearTimeout(pressing); pressing = 0; setTimeout(again); } });
+$('items').addEventListener('focusout', () => setTimeout(again));
+/** Buttons that have to wait for a slow job. */
+const lock = () => { for (const b of $('items').querySelectorAll('[data-waits]')) b.disabled = !!busy; };
 function list() {
-  later = pressing;
-  if (pressing) return;
-  const items = state?.items || [], keep = document.activeElement?.dataset?.keep;
+  const focus = document.activeElement, typing = $('items').contains(focus) && focus.tagName === 'INPUT' && focus.value !== focus.defaultValue;
+  later = !!pressing || leaving || typing;
+  if (later) return;
+  const items = state?.items || [], keep = focus?.dataset?.keep;
   $('empty').hidden = items.length > 0;
   const many = items.filter(i => i.kind === 'outline' && results.get(i.id)).map(i => results.get(i.id).values), tally = $('tally');
   tally.hidden = many.length < 3;
@@ -649,9 +677,9 @@ function list() {
     const tip = r && advice(r, i);
     if (tip) more.append(el('p', { textContent: tip }));
     const field = (label, value, set, wide) => {
-      const input = el('input', { type: wide ? 'text' : 'number', value, id: `f${i.id}${label[0]}` }); input.dataset.keep = input.id;
+      const input = el('input', { type: wide ? 'text' : 'number', defaultValue: value, id: `f${i.id}${label[0]}` }); input.dataset.keep = input.id;
       if (!wide) { input.min = 0; input.step = 'any'; input.inputMode = 'decimal'; }
-      input.onchange = () => { const v = wide ? plain(input.value) : Math.max(0, parseFloat(input.value) || 0); set(v); };
+      input.onchange = () => { const v = wide ? plain(input.value) : Math.max(0, parseFloat(input.value) || 0); input.defaultValue = input.value; leaving = true; set(v); leaving = false; setTimeout(again); };
       more.append(el('label', { className: wide ? 'wide' : '' }, label, input));
     };
     const u = UNITS[unit], round = inUnit, shape = both || i.kind === 'area';
@@ -659,12 +687,14 @@ function list() {
     field(both ? `How thick it is, ${u.name}` : `Raised above the surface, ${u.name}`, round(i.up), v => both ? retrace(i.id, () => ({ up: v * u.mm })) : change(() => { item(i.id).up = v * u.mm; }));
     if (KINDS[i.kind]?.one) field(`Known true size, ${u.name}`, round(i.known), v => change(() => { item(i.id).known = v * u.mm; }));
     if (shape && camera) field(`Room to leave round it when cut, ${u.name}`, round(i.room), v => change(() => { item(i.id).room = Math.min(v * u.mm, 1e4); }));
-    if (both) {
-      const toggle = (keep, text) => { const b = el('button', { textContent: text, disabled: !!busy, onclick: () => { mark = mark?.keep === keep ? null : { id: i.id, keep }; tool = 'move'; refresh(); if (mark) $('work').scrollIntoView({ block: 'nearest' }); } }); b.setAttribute('aria-pressed', mark?.keep === keep); b.dataset.keep = `mark${keep}`; return b; };
-      more.append(el('div', { className: 'row' }, toggle(1, 'Add a missed bit'), toggle(0, 'Take a bit out'), el('button', { textContent: 'Find others like it', disabled: !!busy, onclick: () => findOthers(i.id) })));
+    const waits = (b, keep) => { b.dataset.waits = ''; b.dataset.keep = keep; return b; };
+    if (both && r) {
+      const others = waits(el('button', { textContent: 'Find others like it', onclick: () => findOthers(i.id) }), 'others');
+      const toggle = (keep, text) => { const b = el('button', { textContent: text, onclick: () => { mark = mark?.keep === keep ? null : { id: i.id, keep }; tool = 'move'; refresh(); if (mark) $('work').scrollIntoView({ block: 'nearest' }); } }); b.setAttribute('aria-pressed', mark?.keep === keep); return waits(b, `mark${keep}`); };
+      more.append(el('div', { className: 'row' }, toggle(1, 'Add a missed bit'), toggle(0, 'Take a bit out'), others));
     }
     if (shape && r) {
-      const out = (name, text, make) => el('button', { textContent: text, disabled: !!busy, onclick: () => { try { save(make(drawn(i)), `${slug(i.name)}.${name}`, i.room ? ` It has ${inUnit(i.room)} ${u.name} of room all round.` : ''); } catch (e) { say_(e.message, true); } } });
+      const out = (name, text, make) => waits(el('button', { textContent: text, onclick: () => { try { save(make(drawn(i)), `${slug(i.name)}.${name}`, i.room ? ` It has ${inUnit(i.room)} ${u.name} of room all round.` : ''); } catch (e) { say_(e.message, true); } } }), name);
       const kinds = [out('pdf', 'Full-size print', printed), out('svg', 'SVG', q => new Blob([toSvg(q)], { type: 'image/svg+xml' })), out('dxf', 'DXF', q => new Blob([toDxf(q)], { type: 'image/vnd.dxf' }))];
       if (both) kinds.push(out('stl', 'STL', q => new Blob([toStl(q, i.up || 3)], { type: 'model/stl' })));
       more.append(el('div', { className: 'row' }, ...kinds), el('p', { textContent: `The print is a PDF, over several sheets if need be. SVG and DXF are for cutters and drawing programs.${both ? ` STL is for 3-D printing, ${i.up ? 'as thick as you said' : '3 mm thick unless you say how thick it is'}.` : ''}` }));
@@ -672,7 +702,8 @@ function list() {
     more.append(el('div', { className: 'row' }, bin)); li.append(more);
     return li;
   }));
-  if (keep) document.querySelector(`[data-keep="${keep}"]`)?.focus();
+  lock();
+  if (keep) { const to = document.querySelector(`[data-keep="${keep}"]`); to?.focus({ preventScroll: true }); to?.select?.(); }
 }
 /** The edge of an outline or area as lines and arcs in mm, its long side level, with any room asked for. */
 function drawn(i) {
@@ -681,13 +712,11 @@ function drawn(i) {
   // Of the two ways round that are level, take the one nearer to how it looks in the photo.
   const long = tightBox(rings[0])[2], turn = long - Math.PI * Math.round(long / Math.PI), c = Math.cos(turn), s = Math.sin(turn);
   rings = rings.map(r => r.map(([x, y]) => [x * c + y * s, y * c - x * s]));
-  if (!i.rings && !i.room) return [{ path: rings[0].map(p => [...p, 0]) }];
-  if (i.room) rings = grow(rings, i.room);
-  return rings.map(r => simplify(r, 0.45 * (i.grain || tightBox(r)[0] / 1000)));
+  const shapes = i.rings ? rings.map(r => simplify(r, 0.45 * i.grain)) : [{ path: rings[0].map(p => [...p, 0]) }];
+  return i.room ? grow(shapes, i.room) : shapes;
 }
 function printed(shapes) {
   const inches = unit === 'in' || unit === 'ft', { file, sheets } = toPdf(shapes, inches ? [215.9, 279.4] : [210, 297], inches);
-  if (sheets > 60) throw new Error(`That would take ${sheets} sheets of paper. Save an SVG for a print shop instead.`);
   return Object.assign(new Blob([file], { type: 'application/pdf' }), { note: sheets > 1 ? ` ${sheets} sheets, to trim along the dashed lines and tape together.` : ' One sheet.' });
 }
 
@@ -741,7 +770,7 @@ async function flatCopy(drag) {
     const s = x => say(x, 0.002 * x, 1, unit).value;
     say_(`Saved flat.png, ${s(w)} × ${s(h)} ${UNITS[unit].name}. Print it at 100% and it comes out true to size.`);
   } catch (e) { say_(`The flat copy could not be made: ${e.message}`, true); }
-  finally { busy--; list(); const [t, bad] = [message, messageBad]; controls(); say_(t, bad); }
+  finally { busy--; const [t, bad] = [message, messageBad]; controls(); say_(t, bad); }
 }
 
 // ---------- wiring ----------
@@ -764,7 +793,7 @@ addEventListener('dragenter', e => { e.preventDefault(); over++; $('drop').hidde
 addEventListener('dragleave', () => { if (--over <= 0) { over = 0; $('drop').hidden = true; } });
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); over = 0; $('drop').hidden = true; take(e.dataTransfer.files[0]); });
-addEventListener('beforeunload', e => { if (unsaved && state?.items.length) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (unsaved && state?.items.length) { e.preventDefault(); e.returnValue = true; } });
 
 // A tape measure along the top, because it is that sort of page.
 let tape = '';

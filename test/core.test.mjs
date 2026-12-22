@@ -222,16 +222,22 @@ test('the visible side and the shadow of a thick thing are left out of its outli
   near(long, 70, 1.2, 'long'); near(wide, 40, 1.2, 'wide');
 });
 
-test('room left all round grows the outside and shrinks the holes', () => {
-  const grown = grow(SHAPES.plate.shapes.map(s => evenly(flatten(s, 0.01), 400)), 1.5), [a, b, c] = grown.map(r => simplify(r, 0.05));
-  assert.equal(grown.length, 3);
-  const [long, wide] = tightBox(grown[0]); near(long, 83, 0.05, 'long'); near(wide, 43, 0.05, 'wide');
-  assert.ok(a.path.length <= 10); near(b.circle[2], 2.5, 0.05, 'hole'); near(c.circle[2], 2.5, 0.05, 'hole');
+test('room left all round is there everywhere, and holes shrink by it', () => {
+  const [long, wide] = tightBox(flatten(grow(SHAPES.plate.shapes, 1.5)[0])); near(long, 83, 0.02, 'long'); near(wide, 43, 0.02, 'wide');
+  near(grow(SHAPES.plate.shapes, 1.5)[1].circle[2], 2.5, 1e-9, 'hole');
+  const from = (p, sides) => Math.min(...sides.map(([[a, b], [c, d]]) => { const ux = c - a, uy = d - b, t = Math.max(0, Math.min(1, ((p[0] - a) * ux + (p[1] - b) * uy) / (ux * ux + uy * uy || 1))); return Math.hypot(a + t * ux - p[0], b + t * uy - p[1]); }));
+  const sides = shapes => shapes.flatMap(s => flatten(s, 0.002)).length && shapes.flatMap(s => { const r = flatten(s, 0.002); return r.map((p, i) => [p, r[(i + 1) % r.length]]); });
+  const star = seed => { const r = random(seed), n = 4 + seed % 9, way = seed % 2 ? 1 : -1; return [{ path: Array.from({ length: n }, (_, i) => { const a = way * 2 * Math.PI * i / n, d = r.between(20, 200); return [d * Math.cos(a), d * Math.sin(a), r() < 0.4 ? r.between(-0.15, 0.15) : 0]; }) }]; };
+  const gap = [{ path: [[0, 0, 0], [60, 0, 0], [60, 40, 0], [31, 40, 0], [31, 10, 0], [29, 10, 0], [29, 40, 0], [0, 40, 0]] }]; // a slot that 1.5 mm of room closes
+  for (const [name, shapes] of [['sheet', [{ path: [[0, 0, 0], [600, 0, 0], [600, 400, 0], [0, 400, 0]] }]], ['slot', gap], ...Object.entries(SHAPES).map(([n, s]) => [n, s.shapes]), ...Array.from({ length: 40 }, (_, k) => [`star ${k}`, star(k)])]) for (const room of [0.2, 0.5, 1.5]) {
+    const a = sides(shapes), b = sides(grow(shapes, room)), least = Math.min(...a.map(([p]) => from(p, b)), ...b.map(([p]) => from(p, a)));
+    assert.ok(least > 0.85 * room - 0.004, `${name}: only ${least} where ${room} was asked for`);
+  }
 });
 
 test('a print is a sound PDF at true size, on as few sheets as will do', () => {
   const { shapes } = SHAPES.plate, one = toPdf(shapes, [210, 297]), big = toPdf([{ path: [[0, 0, 0], [500, 0, 0], [500, 180, 0], [0, 180, 0]] }], [210, 297]);
-  assert.equal(one.sheets, 1); assert.equal(big.sheets, 2); // two on their side, rather than three upright
+  assert.equal(one.sheets, 1); assert.equal(big.sheets, 2); assert.throws(() => toPdf([{ path: [[0, 0, 0], [2e5, 0, 0], [2e5, 2e5, 0]] }], [210, 297]), /sheets of paper/); // two on their side, rather than three upright
   for (const { file, sheets } of [one, big]) {
     const table = file.slice(file.lastIndexOf('xref\n', file.lastIndexOf('trailer'))), starts = [...table.matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
     starts.forEach((at, i) => assert.ok(file.startsWith(`${i + 1} 0 obj\n`, at), `object ${i + 1}`));

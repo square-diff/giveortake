@@ -82,7 +82,7 @@ page('a tampered picture cannot run code or break the page', {}, async p => {
   const photo = new Uint8Array(readFileSync(here('../web/sample.jpg'))), good = JSON.parse(readFileSync(here('../web/sample.json'), 'utf8'));
   await p.run('$("picture").click()');
   const shell = new Uint8Array(readFileSync(await p.file('measured.png')));
-  const cases = [{ ...good, items: [{ ...good.items[0], name: '<img src=x onerror=window.hit=1>' }] }, { ...good, items: [{ kind: '__proto__', points: [] }, { kind: 'length', points: [[1, 2]] }, null, 7] }, { ...good, ref: 'constructor' }, { ...good, unit: 'constructor' }, { ...good, items: [{ ...good.items[2], rings: [good.items[2].rings[0].map((q, n) => n ? q : [0, -90000])] }] }, { ...good, corners: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]] }];
+  const cases = [{ ...good, items: [{ ...good.items[0], name: '<img src=x onerror=window.hit=1>' }] }, { ...good, items: [{ kind: '__proto__', points: [] }, { kind: 'length', points: [[1, 2]] }, null, 7] }, { ...good, ref: 'constructor' }, { ...good, unit: 'constructor' }, { ...good, items: [...good.items, { ...good.items[2], kind: 'area', points: Array.from({ length: 4000 }, (_, k) => [900 + 500 * Math.cos(k / 636), 700 + 400 * Math.sin(k / 636), 1]) }] }, { ...good, items: [{ ...good.items[2], rings: [good.items[2].rings[0].map((q, n) => n ? q : [0, -90000])] }] }, { ...good, corners: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]] }];
   for (const [n, state] of cases.entries()) {
     const f = join(p.saved, `bad${n}.png`); writeFileSync(f, pack(shell, state, photo));
     await p.run('void (window.old = photo)'); await p.upload('#file', f); await p.until('photo !== window.old && !waiting.size');
@@ -168,6 +168,49 @@ page('find the others, name them, and print one at full size', {}, async p => {
   assert.match(await p.run('$("tally").textContent'), /^5 outlines/);
   await press('Full-size print'); assert.ok(readFileSync(await p.file('coin-1.pdf')).toString('latin1').startsWith('%PDF-1.4'));
   await p.run('travel(past, future)'); assert.equal(await p.run('state.items.length'), 1);
+  // Its thickness is changed while the search runs: nothing is added at the wrong one.
+  await p.run('void findOthers(state.items[0].id); change(() => { state.items[0].up = 8; })'); await p.until('!busy && !waiting.size'); assert.equal(await p.run('state.items.length'), 1); assert.match(await p.run('$("hint").textContent'), /changed while looking/);
+});
+
+page('no card in the photo: no sizes until all four corners are placed', {}, async p => {
+  const size = { width: 1200, height: 900 }, view = lookAt({ at: [100, 75], far: 420, tilt: 25, focal: 1000, size }), file = join(p.saved, 'plain.png'), sheet = [[40, 30], [160, 30], [160, 110], [40, 110]];
+  mkdirSync(p.saved, { recursive: true });
+  savePng(file, render({ camera: view, surface: 'pale', over: 1, things: [{ rings: [Array.from({ length: 50 }, (_, i) => [100 + 30 * Math.cos(i * Math.PI / 25), 160 + 30 * Math.sin(i * Math.PI / 25)])], up: 1, colour: [90, 60, 40] }] }));
+  await p.upload('#file', file); await p.until('photo.image.width === 1200 && state?.unsure && !waiting.size');
+  assert.match(await p.run('$("hint").textContent'), /No card or paper found/); assert.ok(await p.run('!camera && $("picture").disabled && $("table").disabled'));
+  const at = q => p.run(`(() => { const r = board.getBoundingClientRect(), q = toScreen(${JSON.stringify(q)}); return [q[0] + r.left, q[1] + r.top]; })()`);
+  await p.run('$("ref").value = "other"; $("ref").onchange(); $("refw").value = 12; $("refw").onchange(); $("refh").value = 8; $("refh").onchange()');
+  if (await p.run('unit') === 'in') await p.run('$("unit").value = "cm"; $("unit").onchange(); $("refw").value = 12; $("refw").onchange(); $("refh").value = 8; $("refh").onchange()');
+  const starts = await p.run('state.corners.map(c => c.slice(0, 2))');
+  for (const [n, c] of sheet.entries()) {
+    const from = starts.sort((a, b) => a[1] - b[1] || a[0] - b[0])[[0, 1, 3, 2][n]];
+    assert.ok(await p.run('!camera'), `no scale after ${n} corners`);
+    await p.drag(await at(from), await at(view.toPhoto(...c)), { modifiers: 1 });
+  }
+  await p.until('camera'); await p.run('setTool("length")');
+  await p.click(...await at(view.toPhoto(70, 160))); await p.click(...await at(view.toPhoto(130, 160))); near(await p.value(), 60, 2.5, 'across, by a rectangle set by hand');
+});
+
+page('typing in the list is not lost, and nor is the keyboard\'s place', {}, async p => {
+  const field = n => p.run(`document.querySelectorAll("#items input")[${n}].focus()`), text = t => p.send('Input.insertText', { text: t });
+  await p.run('chosen = state.items[2].id; refresh()');
+  await field(0); await p.run('document.activeElement.select()'); await text('Front door'); await p.key('Tab'); await p.until('document.activeElement === document.querySelectorAll("#items input")[1]');
+  assert.equal(await p.run('state.items[2].name'), 'Front door');
+  // Something else redraws the list half way through a number.
+  await field(2); await text('1'); await p.run('refresh()'); await text('2'); await p.key('Enter', { text: '\r' }); near(await p.run('state.items[2].room / UNITS[unit].mm'), 12, 1e-9, 'room');
+  await p.run('travel(past, future)');
+  // Names stay different after something is deleted.
+  await p.run('for (let k = 0; k < 2; k++) { tool = "length"; points = [[300, 900, 1], [600, 900 + 50 * k, 1]]; finishShape(); } remove(state.items.at(-2).id); tool = "length"; points = [[300, 900, 1], [700, 900, 1]]; finishShape();');
+  const names = await p.run('state.items.map(i => i.name)'); assert.equal(new Set(names).size, names.length);
+});
+
+page('on a phone, one tap after typing is enough', { phone: true, width: 390, height: 844 }, async p => {
+  await p.run('chosen = state.items[2].id; refresh()');
+  const middle = q => p.run(`(() => { const e = ${q}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const tap = async q => { const at = await middle(q); await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await new Promise(r => setTimeout(r, 60)); };
+  await tap('document.querySelectorAll("#items input")[2]'); await p.until('document.activeElement.tagName === "INPUT"'); await p.send('Input.insertText', { text: '3' });
+  await tap('[...document.querySelectorAll("#items button")].find(b => b.textContent === "SVG")');
+  assert.ok(readFileSync(await p.file('key.svg'), 'utf8').startsWith('<svg')); assert.match(await p.run('$("hint").textContent'), /It has 3 \w+ of room/);
 });
 
 test('the page', { concurrency: 3 }, t => Promise.all(jobs.map(j => j(t))));

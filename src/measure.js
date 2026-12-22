@@ -48,7 +48,7 @@ export function tightBox(points) {
  */
 export const KINDS = {
   length: { least: 2, most: 2, gives: [['length', 1]], one: true, of: p => [path(p)] },
-  area: { least: 3, most: Infinity, gives: [['area', 2], ['edge', 1]], of: p => [crossed(p) ? NaN : Math.abs(ringArea(p)), path([...p, p[0]])] },
+  area: { least: 3, most: 200, gives: [['area', 2], ['edge', 1]], of: p => [crossed(p) ? NaN : Math.abs(ringArea(p)), path([...p, p[0]])] },
   circle: { least: 3, most: 3, gives: [['across', 1]], one: true, of: p => [acrossCircle(p)] },
   angle: { least: 3, most: 3, gives: [['angle', 'deg']], of: ([a, b, c]) => [Math.abs(Math.atan2((a[0] - b[0]) * (c[1] - b[1]) - (a[1] - b[1]) * (c[0] - b[0]), (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]))) * 180 / Math.PI] },
   height: { least: 2, most: 2, gives: [['height', 1]], one: true, stands: true, of: () => [] },

@@ -13,6 +13,7 @@ header { background: var(--tape); color: var(--on); --red: #c8201a; }
 #tape text { font: 700 14px var(--din); fill: #181712; }
 
 button, .button, select, input { font: inherit; color: inherit; }
+select, input { font-size: 16px; } /* any smaller and an iPhone zooms the page */
 button, .button, select { min-height: 44px; padding: 8px 14px; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--field); cursor: pointer; }
 button:hover, .button:hover { background: var(--tint); }
 button:disabled { opacity: .4; cursor: default; }
