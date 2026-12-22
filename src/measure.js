@@ -82,7 +82,7 @@ export function measure(camera, item) {
   // Seen from an angle, the near side of a thick thing shows below its top edge, and it is easy to
   // take the bottom edge for the top one there. The share is what bench/trace.mjs finds for thick things.
   const spots = outline ? item.rings[0] : item.points, look = camera.view.ray(...[0, 1].map(k => spots.reduce((s, p) => s + p[k], 0) / spots.length));
-  const side = outline || item.kind === 'circle' ? (outline ? 0.6 : 0.3) * (item.up || 0) * Math.min(5, Math.hypot(look[0], look[1]) / Math.abs(look[2])) : 0;
+  const side = outline || item.kind === 'circle' ? (outline ? 0.45 : 0.3) * (item.up || 0) * Math.min(5, Math.hypot(look[0], look[1]) / Math.abs(look[2])) : 0;
   m.from.side = side * side;
   m.sds = m.sds.map((s, k) => Math.hypot(s, FLOOR * powers[k] * m.values[k], powers[k] === 1 ? side : side * (m.values[0] + m.values[1])));
   return m;

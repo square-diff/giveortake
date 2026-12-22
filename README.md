@@ -66,7 +66,7 @@ Run `npm run bench` for the full tables. It takes several minutes.
 - A5, A4 and A3 have the same proportions. A sheet is taken for A4 until you say otherwise.
 - Small holes in thick things are often missed when seen from a slant. **Take a bit out** fixes them by hand.
 - A saved picture contains the whole original photo. Do not share one if the photo is private.
-- It is tested in Chrome only. Safari and Firefox should work but have not been checked.
+- The tests run in Chrome. The main steps were also tried once in Safari's engine on a Mac. Firefox and real phones have not been tried.
 - Do not use it where a wrong size could hurt someone.
 
 ## Work on it
